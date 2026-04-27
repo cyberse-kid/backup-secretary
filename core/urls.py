@@ -4,13 +4,36 @@ from django.urls import path
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from core.jwt import TenantTokenView
-from chats.views import ChatWebhookView, AudioTranscribeView, LeadListView
+from chats.views import (
+    ChatWebhookView,
+    AudioTranscribeView,
+    LeadListView,
+    LeadDetailView,
+    LeadStatusView,
+    WhatsAppMessageView,
+    WhatsAppAudioView,
+    RegisterDeviceView,
+)
 
 urlpatterns = [
-    path('admin/',                    admin.site.urls),
-    path('api/auth/token/',           TenantTokenView.as_view()),      # ahora lleva tenant_id
+    # Admin
+    path('admin/', admin.site.urls),
+
+    # Auth
+    path('api/auth/token/',           TenantTokenView.as_view()),
     path('api/auth/token/refresh/',   TokenRefreshView.as_view()),
-    path('api/webhook/chat/',         ChatWebhookView.as_view()),
-    path('api/audio/transcribe/',     AudioTranscribeView.as_view()),
-    path('api/leads/',                LeadListView.as_view()),
+    path('api/auth/register-device/', RegisterDeviceView.as_view()),
+
+    # WhatsApp — llamados desde la app Android
+    path('api/whatsapp/message/',     WhatsAppMessageView.as_view()),
+    path('api/whatsapp/audio/',       WhatsAppAudioView.as_view()),
+
+    # Leads
+    path('api/leads/',                             LeadListView.as_view()),
+    path('api/leads/<str:interaction_id>/',        LeadDetailView.as_view()),
+    path('api/leads/<str:interaction_id>/status/', LeadStatusView.as_view()),
+
+    # Webhook genérico y audio (testing)
+    path('api/webhook/chat/',    ChatWebhookView.as_view()),
+    path('api/audio/transcribe/', AudioTranscribeView.as_view()),
 ]
