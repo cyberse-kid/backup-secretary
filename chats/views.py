@@ -94,7 +94,6 @@ class WhatsAppMessageView(TenantMixin, APIView):
         if not message:
             return Response({'error': 'message requerido'}, status=400)
 
-        # El historial de conversación se mantiene por número de contacto
         session_id = f"{tenant_id}_{contact_phone}"
 
         interaction_id = create_interaction({
@@ -110,14 +109,36 @@ class WhatsAppMessageView(TenantMixin, APIView):
         result = get_response(session_id, message)
         update_bot_response(interaction_id, result['response'], result['is_lead'])
 
-        if result['is_lead']:
-            from notifications.fcm_service import notify_new_lead
-            notify_new_lead(tenant_id, interaction_id, contact_name, message)
+        # ── Notificaciones según el estado del lead ──────────────────────
+        from notifications.fcm_service import notify_new_lead
+
+        if result['interview_complete']:
+            # Entrevista terminada — notificación completa con resumen
+            notify_new_lead(
+                tenant_id, interaction_id, contact_name,
+                f"✅ Entrevista completa | {contact_name} ({contact_phone}): {message[:60]}"
+            )
+
+        elif result['wants_call']:
+            # Cliente quiere llamada — notificación urgente
+            notify_new_lead(
+                tenant_id, interaction_id, contact_name,
+                f"📞 LLAMADA SOLICITADA | {contact_name} ({contact_phone})"
+            )
+
+        elif result['is_lead']:
+            # Lead detectado — notificación estándar
+            notify_new_lead(
+                tenant_id, interaction_id, contact_name,
+                f"🔥 Nuevo lead | {contact_name}: {message[:60]}"
+            )
 
         return Response({
-            'reply':          result['response'],
-            'is_lead':        result['is_lead'],
-            'interaction_id': interaction_id,
+            'reply':             result['response'],
+            'is_lead':           result['is_lead'],
+            'wants_call':        result['wants_call'],
+            'interview_complete': result['interview_complete'],
+            'interaction_id':    interaction_id,
         })
 
 
