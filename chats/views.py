@@ -89,62 +89,46 @@ class WhatsAppMessageView(TenantMixin, APIView):
     parser_classes = [JSONParser]
 
     def post(self, request):
-        data          = request.data
-        tenant_id     = self.get_tenant_id()
-        contact_name  = data.get('contact_name', '')
-        contact_phone = data.get('contact_phone', '')
-        message       = data.get('message', '').strip()
-        message_type  = data.get('message_type', 'text')
+        try:
+            data          = request.data
+            tenant_id     = self.get_tenant_id()
+            contact_name  = data.get('contact_name', '')
+            contact_phone = data.get('contact_phone', '')
+            message       = data.get('message', '').strip()
+            message_type  = data.get('message_type', 'text')
 
-        if not message:
-            return Response({'error': 'message requerido'}, status=400)
+            if not message:
+                return Response({'error': 'message requerido'}, status=400)
 
-        session_id = f"{tenant_id}_{contact_phone}"
+            session_id = f"{tenant_id}_{contact_phone}"
 
-        interaction_id = create_interaction({
-            'tenant_id':    tenant_id,
-            'session_id':   session_id,
-            'message_type': message_type,
-            'platform':     'whatsapp',
-            'sender_phone': contact_phone,
-            'sender_name':  contact_name,
-            'text_content': message,
-        })
+            interaction_id = create_interaction({
+                'tenant_id':    tenant_id,
+                'session_id':   session_id,
+                'message_type': message_type,
+                'platform':     'whatsapp',
+                'sender_phone': contact_phone,
+                'sender_name':  contact_name,
+                'text_content': message,
+            })
 
-        result = get_response(session_id, message)
-        update_bot_response(interaction_id, result['response'], result['is_lead'])
+            result = get_response(session_id, message)
+            update_bot_response(interaction_id, result['response'], result['is_lead'])
 
-        # ── Notificaciones según el estado del lead ──────────────────────
-        from notifications.fcm_service import notify_new_lead
+            return Response({
+                'reply':             result['response'],
+                'is_lead':           result['is_lead'],
+                'wants_call':        result['wants_call'],
+                'interview_complete': result['interview_complete'],
+                'interaction_id':    interaction_id,
+            })
 
-        if result['interview_complete']:
-            # Entrevista terminada — notificación completa con resumen
-            notify_new_lead(
-                tenant_id, interaction_id, contact_name,
-                f"✅ Entrevista completa | {contact_name} ({contact_phone}): {message[:60]}"
-            )
-
-        elif result['wants_call']:
-            # Cliente quiere llamada — notificación urgente
-            notify_new_lead(
-                tenant_id, interaction_id, contact_name,
-                f"📞 LLAMADA SOLICITADA | {contact_name} ({contact_phone})"
-            )
-
-        elif result['is_lead']:
-            # Lead detectado — notificación estándar
-            notify_new_lead(
-                tenant_id, interaction_id, contact_name,
-                f"🔥 Nuevo lead | {contact_name}: {message[:60]}"
-            )
-
-        return Response({
-            'reply':             result['response'],
-            'is_lead':           result['is_lead'],
-            'wants_call':        result['wants_call'],
-            'interview_complete': result['interview_complete'],
-            'interaction_id':    interaction_id,
-        })
+        except Exception as e:
+            logger.exception("Error en WhatsAppMessageView")
+            return Response({
+                "error": str(e),
+                "traceback": traceback.format_exc(),
+            }, status=500)
 
 
 class WhatsAppAudioView(TenantMixin, APIView):
@@ -381,44 +365,3 @@ class RegisterDeviceView(TenantMixin, APIView):
 
         return Response({'status': 'token registrado'})
 
-def post(self, request):
-    try:
-        data          = request.data
-        tenant_id     = self.get_tenant_id()
-        contact_name  = data.get('contact_name', '')
-        contact_phone = data.get('contact_phone', '')
-        message       = data.get('message', '').strip()
-        message_type  = data.get('message_type', 'text')
-
-        if not message:
-            return Response({'error': 'message requerido'}, status=400)
-
-        session_id = f"{tenant_id}_{contact_phone}"
-
-        interaction_id = create_interaction({
-            'tenant_id':    tenant_id,
-            'session_id':   session_id,
-            'message_type': message_type,
-            'platform':     'whatsapp',
-            'sender_phone': contact_phone,
-            'sender_name':  contact_name,
-            'text_content': message,
-        })
-
-        result = get_response(session_id, message)
-        update_bot_response(interaction_id, result['response'], result['is_lead'])
-
-        return Response({
-            'reply':             result['response'],
-            'is_lead':           result['is_lead'],
-            'wants_call':        result['wants_call'],
-            'interview_complete': result['interview_complete'],
-            'interaction_id':    interaction_id,
-        })
-
-    except Exception as e:
-        logger.exception("Error en WhatsAppMessageView")
-        return Response({
-            "error": str(e),
-            "traceback": traceback.format_exc(),
-        }, status=500)
