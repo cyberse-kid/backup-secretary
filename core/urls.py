@@ -1,7 +1,7 @@
 # core/urls.py
 from django.contrib import admin
 from django.urls import path
-from rest_framework_simplejwt.views import TokenRefreshView
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from core.jwt import TenantTokenView
 from chats.views import (
@@ -18,6 +18,10 @@ from chats.views import (
 urlpatterns = [
     # Admin
     path('admin/', admin.site.urls),
+    
+    #token
+    path("api/token/", TokenObtainPairView.as_view(), name="token_obtain_pair"),
+    path("api/token/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
 
     # Auth
     path('api/auth/token/',           TenantTokenView.as_view()),
