@@ -115,7 +115,7 @@ MONGO_DB_NAME = config('MONGO_DB_NAME', default='backup_secretary')
 
 # ── Groq API ────────────────────────────────────────────────────
 GROQ_API_KEY  = config('GROQ_API_KEY', default='')
-GROQ_MODEL    = config('GROQ_MODEL', default='llama-3.3-70b-versatile')
+GROQ_MODEL    = config('GROQ_MODEL', default='openai/gpt-oss-120b')
 
 
 # ── Firebase ────────────────────────────────────────────────────

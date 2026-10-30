@@ -1,8 +1,10 @@
 # chats/groq_service.py
+import logging
 from groq import Groq
 from django.conf import settings
 from .repository import get_session_history
 
+logger = logging.getLogger(__name__)
 _client = Groq(api_key=settings.GROQ_API_KEY)
 
 # ── Preguntas de la entrevista ────────────────────────────────────────────────
@@ -106,12 +108,26 @@ def get_response(session_id: str, user_message: str) -> dict:
     """
     messages = _build_messages(session_id, user_message)
 
-    completion = _client.chat.completions.create(
-        model=settings.GROQ_MODEL,
-        messages=messages,
-        max_tokens=400,
-        temperature=0.7,
-    )
+    model_name = getattr(settings, 'GROQ_MODEL', 'openai/gpt-oss-120b')
+    try:
+        completion = _client.chat.completions.create(
+            model=model_name,
+            messages=messages,
+            max_tokens=400,
+            temperature=0.7,
+        )
+    except Exception as e:
+        error_msg = str(e).lower()
+        if 'not_found' in error_msg or 'does not exist' in error_msg or 'model' in error_msg:
+            logger.warning(f"Modelo '{model_name}' no disponible ({e}). Usando fallback 'openai/gpt-oss-120b'.")
+            completion = _client.chat.completions.create(
+                model='openai/gpt-oss-120b',
+                messages=messages,
+                max_tokens=400,
+                temperature=0.7,
+            )
+        else:
+            raise
 
     response_text = completion.choices[0].message.content.strip()
 
