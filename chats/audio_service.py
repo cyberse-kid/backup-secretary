@@ -1,62 +1,62 @@
 # chats/audio_service.py
 import os
-import subprocess
-import tempfile
 import logging
 from pathlib import Path
-
-import whisper
+from groq import Groq
+from django.conf import settings
 
 logger = logging.getLogger(__name__)
-_model = whisper.load_model('small')
 
-SUPPORTED = {'.ogg', '.m4a', '.mp4', '.wav', '.mp3', '.webm'}
+# Formatos soportados nativamente por Groq Whisper
+SUPPORTED = {'.ogg', '.m4a', '.mp4', '.wav', '.mp3', '.webm', '.flac', '.mpeg', '.mpga'}
 
 
-def _to_wav(path: str) -> str:
-    """Convierte cualquier formato a WAV 16kHz mono usando ffmpeg directamente."""
-    ext = Path(path).suffix.lower()
-    if ext not in SUPPORTED:
-        raise ValueError(f"Formato no soportado: {ext}")
-
-    tmp = tempfile.NamedTemporaryFile(suffix='.wav', delete=False)
-    tmp.close()
-
-    cmd = [
-        'ffmpeg', '-y',
-        '-i', path,
-        '-ar', '16000',    # 16kHz — formato nativo de Whisper
-        '-ac', '1',        # mono
-        '-f', 'wav',
-        tmp.name
-    ]
-
-    result = subprocess.run(cmd, capture_output=True, text=True)
-
-    if result.returncode != 0:
-        os.unlink(tmp.name)
-        raise RuntimeError(f"ffmpeg falló: {result.stderr}")
-
-    return tmp.name
+def _get_groq_client():
+    return Groq(api_key=settings.GROQ_API_KEY)
 
 
 def transcribe(audio_path: str, language: str = 'es') -> dict:
-    wav_path = None
-    try:
-        wav_path = _to_wav(audio_path)
-        result   = _model.transcribe(wav_path, language=language, fp16=False)
+    """
+    Transcribe audio usando la API de Groq (Whisper Large V3 Turbo).
+    Ultrarrápido (~0.3s), sin necesidad de PyTorch, modelos pesados ni ffmpeg local en Azure.
+    """
+    ext = Path(audio_path).suffix.lower()
+    if ext not in SUPPORTED:
+        raise ValueError(f"Formato no soportado: {ext}")
 
-        segments   = result.get('segments', [])
-        confidence = 0.0
+    client = _get_groq_client()
+    filename = os.path.basename(audio_path)
+
+    try:
+        with open(audio_path, 'rb') as audio_file:
+            transcription = client.audio.transcriptions.create(
+                file=(filename, audio_file.read()),
+                model="whisper-large-v3-turbo",
+                response_format="verbose_json",
+                language=language,
+            )
+
+        text = getattr(transcription, 'text', '') or ''
+        lang = getattr(transcription, 'language', language) or language
+
+        # Calcular confianza si los segmentos están disponibles
+        segments = getattr(transcription, 'segments', None) or []
+        confidence = 1.0
         if segments:
-            avg        = sum(s.get('avg_logprob', -1) for s in segments) / len(segments)
-            confidence = round(min(1.0, max(0.0, 1 + avg)), 3)
+            avg_logprobs = [
+                s.get('avg_logprob') if isinstance(s, dict) else getattr(s, 'avg_logprob', -0.2)
+                for s in segments
+                if (isinstance(s, dict) and s.get('avg_logprob') is not None) or getattr(s, 'avg_logprob', None) is not None
+            ]
+            if avg_logprobs:
+                avg = sum(avg_logprobs) / len(avg_logprobs)
+                confidence = round(min(1.0, max(0.0, 1 + avg)), 3)
 
         return {
-            'text':       result['text'].strip(),
-            'language':   result.get('language', language),
+            'text': text.strip(),
+            'language': lang,
             'confidence': confidence,
         }
-    finally:
-        if wav_path and os.path.exists(wav_path):
-            os.unlink(wav_path)
+    except Exception as e:
+        logger.exception("Error al transcribir audio con Groq Whisper: %s", str(e))
+        raise
