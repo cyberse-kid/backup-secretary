@@ -18,8 +18,14 @@ DEBUG = config('DEBUG', default=False, cast=bool)
 <<<<<<< ours
 <<<<<<< ours
 <<<<<<< ours
+<<<<<<< ours
+<<<<<<< ours
 =======
 =======
+=======
+>>>>>>> theirs
+=======
+>>>>>>> theirs
 =======
 >>>>>>> theirs
 =======
@@ -56,6 +62,8 @@ CSRF_TRUSTED_ORIGINS = _csv_setting(
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 <<<<<<< ours
 <<<<<<< ours
+<<<<<<< ours
+<<<<<<< ours
 >>>>>>> theirs
 
 # Azure App Service preserves the public host in the request. Keep it in the
@@ -87,6 +95,12 @@ CSRF_TRUSTED_ORIGINS = _csv_setting(
 # Azure terminates TLS before forwarding the request to Django. This lets
 # Django recognize the original HTTPS request for secure cookies and CSRF.
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+>>>>>>> theirs
+=======
+
+>>>>>>> theirs
+=======
 
 >>>>>>> theirs
 =======

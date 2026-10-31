@@ -33,6 +33,12 @@ logger = logging.getLogger(__name__)
 logger = logging.getLogger(__name__)
 <<<<<<< ours
 <<<<<<< ours
+<<<<<<< ours
+<<<<<<< ours
+>>>>>>> theirs
+=======
+>>>>>>> theirs
+=======
 >>>>>>> theirs
 =======
 >>>>>>> theirs
@@ -51,6 +57,16 @@ def _get_model():
 <<<<<<< ours
 <<<<<<< ours
 <<<<<<< ours
+<<<<<<< ours
+<<<<<<< ours
+=======
+        import whisper
+
+>>>>>>> theirs
+=======
+        import whisper
+
+>>>>>>> theirs
 =======
         import whisper
 
