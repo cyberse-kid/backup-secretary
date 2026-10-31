@@ -165,6 +165,8 @@ class WhatsAppMessageView(TenantMixin, APIView):
 >>>>>>> theirs
 =======
 >>>>>>> theirs
+=======
+>>>>>>> theirs
 
         # ── Notificaciones según el estado del lead ──────────────────────
         from notifications.fcm_service import notify_new_lead

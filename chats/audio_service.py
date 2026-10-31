@@ -50,6 +50,11 @@ def _get_model():
         logger.info("Cargando modelo Whisper small")
 <<<<<<< ours
 <<<<<<< ours
+<<<<<<< ours
+=======
+        import whisper
+
+>>>>>>> theirs
 =======
         import whisper
 
