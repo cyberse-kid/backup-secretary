@@ -74,6 +74,17 @@ def _build_messages(session_id: str, new_message: str) -> list:
     history = get_session_history(session_id, limit=20)
     messages = [{'role': 'system', 'content': SYSTEM_PROMPT}]
 
+    # La vista guarda la interacción antes de llamar a Groq. Si tomamos ese
+    # registro pendiente como historial y además agregamos `new_message`, el
+    # modelo ve el último mensaje del cliente duplicado. Omitimos únicamente
+    # ese último registro pendiente; los mensajes repetidos reales con respuesta
+    # previa se conservan.
+    if history:
+        last_item = history[-1]
+        last_text = (last_item.get('text_content') or '').strip()
+        if last_text == new_message.strip() and not last_item.get('bot_response'):
+            history = history[:-1]
+
     for item in history:
         if item.get('text_content'):
             messages.append({'role': 'user', 'content': item['text_content']})

@@ -6,6 +6,37 @@ from groq import Groq
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
+<<<<<<< ours
+<<<<<<< ours
+<<<<<<< ours
+<<<<<<< ours
+=======
+=======
+>>>>>>> theirs
+=======
+>>>>>>> theirs
+=======
+>>>>>>> theirs
+_model = None
+
+SUPPORTED = {'.ogg', '.m4a', '.mp4', '.wav', '.mp3', '.webm'}
+
+
+def _get_model():
+    """Carga Whisper bajo demanda para no bloquear imports, tests ni endpoints de texto."""
+    global _model
+    if _model is None:
+        logger.info("Cargando modelo Whisper small")
+        _model = whisper.load_model('small')
+    return _model
+
+
+def _to_wav(path: str) -> str:
+    """Convierte cualquier formato a WAV 16kHz mono usando ffmpeg directamente."""
+    ext = Path(path).suffix.lower()
+    if ext not in SUPPORTED:
+        raise ValueError(f"Formato no soportado: {ext}")
+>>>>>>> theirs
 
 # Formatos soportados nativamente por Groq Whisper
 SUPPORTED = {'.ogg', '.m4a', '.mp4', '.wav', '.mp3', '.webm', '.flac', '.mpeg', '.mpga'}
@@ -28,6 +59,7 @@ def transcribe(audio_path: str, language: str = 'es') -> dict:
     filename = os.path.basename(audio_path)
 
     try:
+<<<<<<< ours
         with open(audio_path, 'rb') as audio_file:
             transcription = client.audio.transcriptions.create(
                 file=(filename, audio_file.read()),
@@ -42,6 +74,13 @@ def transcribe(audio_path: str, language: str = 'es') -> dict:
         # Calcular confianza si los segmentos están disponibles
         segments = getattr(transcription, 'segments', None) or []
         confidence = 1.0
+=======
+        wav_path = _to_wav(audio_path)
+        result   = _get_model().transcribe(wav_path, language=language, fp16=False)
+
+        segments   = result.get('segments', [])
+        confidence = 0.0
+>>>>>>> theirs
         if segments:
             avg_logprobs = [
                 s.get('avg_logprob') if isinstance(s, dict) else getattr(s, 'avg_logprob', -0.2)

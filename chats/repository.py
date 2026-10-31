@@ -22,10 +22,12 @@ def create_interaction(data: dict) -> str:
         'sender_phone': data.get('sender_phone', ''),
         'sender_name':  data.get('sender_name', ''),
         'text_content': data.get('text_content', ''),
-        'audio': None,
+        'audio':        data.get('audio'),
         'bot_response': '',
         'status':       'pending',     # pending → processing → responded → lead_captured
         'is_lead':      False,
+        'wants_call':   False,
+        'interview_complete': False,
         'created_at':   _now(),
         'updated_at':   _now(),
     }
@@ -37,12 +39,20 @@ def get_interaction(interaction_id: str) -> Optional[dict]:
     return col(COLLECTION).find_one({'_id': interaction_id})
 
 
-def update_bot_response(interaction_id: str, response: str, is_lead: bool = False):
+def update_bot_response(
+    interaction_id: str,
+    response: str,
+    is_lead: bool = False,
+    wants_call: bool = False,
+    interview_complete: bool = False,
+):
     col(COLLECTION).update_one(
         {'_id': interaction_id},
         {'$set': {
             'bot_response': response,
             'is_lead':      is_lead,
+            'wants_call':   wants_call,
+            'interview_complete': interview_complete,
             'status':       'lead_captured' if is_lead else 'responded',
             'updated_at':   _now(),
         }}

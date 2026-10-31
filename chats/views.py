@@ -7,7 +7,6 @@ from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
-import requests
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.parsers import MultiPartParser, JSONParser
@@ -62,7 +61,13 @@ class ChatWebhookView(TenantMixin, APIView):
         })
 
         result = get_response(session_id, message)
-        update_bot_response(interaction_id, result['response'], result['is_lead'])
+        update_bot_response(
+            interaction_id,
+            result['response'],
+            result['is_lead'],
+            result.get('wants_call', False),
+            result.get('interview_complete', False),
+        )
 
         if result['is_lead']:
             from notifications.fcm_service import notify_new_lead
@@ -89,6 +94,7 @@ class WhatsAppMessageView(TenantMixin, APIView):
     parser_classes = [JSONParser]
 
     def post(self, request):
+<<<<<<< ours
         try:
             data          = request.data
             tenant_id     = self.get_tenant_id()
@@ -99,6 +105,49 @@ class WhatsAppMessageView(TenantMixin, APIView):
 
             if not message:
                 return Response({'error': 'message requerido'}, status=400)
+=======
+        data          = request.data
+        tenant_id     = self.get_tenant_id()
+        contact_name  = data.get('contact_name', '').strip()
+        contact_phone = data.get('contact_phone', '').strip()
+        message       = data.get('message', '').strip()
+        message_type  = data.get('message_type', 'text')
+
+        if not contact_phone:
+            return Response({'error': 'contact_phone requerido'}, status=400)
+        if not message:
+            return Response({'error': 'message requerido'}, status=400)
+
+        session_id = f"{tenant_id}_{contact_phone}"
+
+        interaction_id = create_interaction({
+            'tenant_id':    tenant_id,
+            'session_id':   session_id,
+            'message_type': message_type,
+            'platform':     'whatsapp',
+            'sender_phone': contact_phone,
+            'sender_name':  contact_name,
+            'text_content': message,
+        })
+
+        result = get_response(session_id, message)
+        update_bot_response(
+            interaction_id,
+            result['response'],
+            result['is_lead'],
+            result.get('wants_call', False),
+            result.get('interview_complete', False),
+        )
+<<<<<<< ours
+<<<<<<< ours
+<<<<<<< ours
+>>>>>>> theirs
+=======
+>>>>>>> theirs
+=======
+>>>>>>> theirs
+=======
+>>>>>>> theirs
 
             session_id = f"{tenant_id}_{contact_phone}"
 
@@ -141,10 +190,12 @@ class WhatsAppAudioView(TenantMixin, APIView):
 
     def post(self, request):
         audio_file    = request.FILES.get('audio')
-        contact_phone = request.data.get('contact_phone', '')
-        contact_name  = request.data.get('contact_name', '')
+        contact_phone = request.data.get('contact_phone', '').strip()
+        contact_name  = request.data.get('contact_name', '').strip()
         tenant_id     = self.get_tenant_id()
 
+        if not contact_phone:
+            return Response({'error': 'contact_phone requerido'}, status=400)
         if not audio_file:
             return Response({'error': 'audio requerido'}, status=400)
 
@@ -177,17 +228,25 @@ class WhatsAppAudioView(TenantMixin, APIView):
             })
 
             result = get_response(session_id, message)
-            update_bot_response(interaction_id, result['response'], result['is_lead'])
+            update_bot_response(
+                interaction_id,
+                result['response'],
+                result['is_lead'],
+                result.get('wants_call', False),
+                result.get('interview_complete', False),
+            )
 
             if result['is_lead']:
                 from notifications.fcm_service import notify_new_lead
                 notify_new_lead(tenant_id, interaction_id, contact_name, message)
 
             return Response({
-                'transcription':  message,
-                'reply':          result['response'],
-                'is_lead':        result['is_lead'],
-                'interaction_id': interaction_id,
+                'transcription':      message,
+                'reply':              result['response'],
+                'is_lead':            result['is_lead'],
+                'wants_call':         result['wants_call'],
+                'interview_complete': result['interview_complete'],
+                'interaction_id':     interaction_id,
             })
         finally:
             os.unlink(tmp.name)
@@ -240,13 +299,21 @@ class AudioTranscribeView(TenantMixin, APIView):
             })
 
             result = get_response(session_id, message)
-            update_bot_response(interaction_id, result['response'], result['is_lead'])
+            update_bot_response(
+                interaction_id,
+                result['response'],
+                result['is_lead'],
+                result.get('wants_call', False),
+                result.get('interview_complete', False),
+            )
 
             return Response({
-                'interaction_id': interaction_id,
-                'transcription':  message,
-                'response':       result['response'],
-                'is_lead':        result['is_lead'],
+                'interaction_id':      interaction_id,
+                'transcription':       message,
+                'response':            result['response'],
+                'is_lead':             result['is_lead'],
+                'wants_call':          result['wants_call'],
+                'interview_complete':  result['interview_complete'],
             })
         finally:
             os.unlink(tmp.name)
