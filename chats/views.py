@@ -141,6 +141,8 @@ class WhatsAppMessageView(TenantMixin, APIView):
 <<<<<<< ours
 <<<<<<< ours
 <<<<<<< ours
+<<<<<<< ours
+<<<<<<< ours
 >>>>>>> theirs
 =======
 >>>>>>> theirs
@@ -150,6 +152,13 @@ class WhatsAppMessageView(TenantMixin, APIView):
 >>>>>>> theirs
 
             session_id = f"{tenant_id}_{contact_phone}"
+=======
+=======
+>>>>>>> theirs
+
+        # ── Notificaciones según el estado del lead ──────────────────────
+        from notifications.fcm_service import notify_new_lead
+>>>>>>> theirs
 
             interaction_id = create_interaction({
                 'tenant_id':    tenant_id,
