@@ -17,8 +17,11 @@ DEBUG = config('DEBUG', default=False, cast=bool)
 <<<<<<< ours
 <<<<<<< ours
 <<<<<<< ours
+<<<<<<< ours
 =======
 =======
+=======
+>>>>>>> theirs
 =======
 >>>>>>> theirs
 

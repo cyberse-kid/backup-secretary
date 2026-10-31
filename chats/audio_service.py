@@ -32,6 +32,9 @@ logger = logging.getLogger(__name__)
 
 logger = logging.getLogger(__name__)
 <<<<<<< ours
+<<<<<<< ours
+>>>>>>> theirs
+=======
 >>>>>>> theirs
 =======
 >>>>>>> theirs
