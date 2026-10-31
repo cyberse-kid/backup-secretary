@@ -15,7 +15,12 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = config('SECRET_KEY')
 DEBUG = config('DEBUG', default=False, cast=bool)
 <<<<<<< ours
+<<<<<<< ours
+<<<<<<< ours
 =======
+=======
+=======
+>>>>>>> theirs
 
 # Azure App Service preserves the public host in the request. Keep it in the
 # safe defaults so the admin remains reachable even when ALLOWED_HOSTS was not
@@ -46,6 +51,41 @@ CSRF_TRUSTED_ORIGINS = _csv_setting(
 # Azure terminates TLS before forwarding the request to Django. This lets
 # Django recognize the original HTTPS request for secure cookies and CSRF.
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+<<<<<<< ours
+>>>>>>> theirs
+
+# Azure App Service preserves the public host in the request. Keep it in the
+# safe defaults so the admin remains reachable even when ALLOWED_HOSTS was not
+# configured in the Azure environment. Additional domains can be provided as a
+# comma-separated ALLOWED_HOSTS application setting.
+AZURE_APP_SERVICE_HOST = (
+    'backup-secretary-api-hwcybuc8grhjcjar.chilecentral-01.azurewebsites.net'
+)
+
+
+def _csv_setting(name, default):
+    values = config(name, default=default).split(',')
+    return [value.strip() for value in values if value.strip()]
+
+
+ALLOWED_HOSTS = _csv_setting(
+    'ALLOWED_HOSTS',
+    f'localhost,127.0.0.1,{AZURE_APP_SERVICE_HOST}',
+)
+
+# Required when the Django admin posts its login form from the HTTPS Azure URL.
+# Override with CSRF_TRUSTED_ORIGINS to add custom production domains.
+CSRF_TRUSTED_ORIGINS = _csv_setting(
+    'CSRF_TRUSTED_ORIGINS',
+    f'https://{AZURE_APP_SERVICE_HOST}',
+)
+
+# Azure terminates TLS before forwarding the request to Django. This lets
+# Django recognize the original HTTPS request for secure cookies and CSRF.
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+>>>>>>> theirs
+=======
 
 >>>>>>> theirs
 

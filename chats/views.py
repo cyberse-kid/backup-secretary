@@ -144,6 +144,8 @@ class WhatsAppMessageView(TenantMixin, APIView):
 <<<<<<< ours
 <<<<<<< ours
 <<<<<<< ours
+<<<<<<< ours
+<<<<<<< ours
 >>>>>>> theirs
 =======
 >>>>>>> theirs
@@ -154,6 +156,10 @@ class WhatsAppMessageView(TenantMixin, APIView):
 
             session_id = f"{tenant_id}_{contact_phone}"
 =======
+=======
+>>>>>>> theirs
+=======
+>>>>>>> theirs
 =======
 >>>>>>> theirs
 =======

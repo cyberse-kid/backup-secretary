@@ -2,6 +2,7 @@
 import os
 import logging
 from pathlib import Path
+<<<<<<< ours
 from groq import Groq
 from django.conf import settings
 
@@ -26,6 +27,14 @@ logger = logging.getLogger(__name__)
 >>>>>>> theirs
 =======
 >>>>>>> theirs
+=======
+
+
+logger = logging.getLogger(__name__)
+<<<<<<< ours
+>>>>>>> theirs
+=======
+>>>>>>> theirs
 _model = None
 
 SUPPORTED = {'.ogg', '.m4a', '.mp4', '.wav', '.mp3', '.webm'}
@@ -36,6 +45,16 @@ def _get_model():
     global _model
     if _model is None:
         logger.info("Cargando modelo Whisper small")
+<<<<<<< ours
+<<<<<<< ours
+=======
+        import whisper
+
+>>>>>>> theirs
+=======
+        import whisper
+
+>>>>>>> theirs
         _model = whisper.load_model('small')
     return _model
 
