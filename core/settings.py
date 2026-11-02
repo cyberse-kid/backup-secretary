@@ -14,27 +14,11 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # Quick-start development settings - unsuitable for production
 SECRET_KEY = config('SECRET_KEY')
 DEBUG = config('DEBUG', default=False, cast=bool)
-<<<<<<< ours
-<<<<<<< ours
-<<<<<<< ours
-<<<<<<< ours
-<<<<<<< ours
-<<<<<<< ours
-=======
-=======
-=======
->>>>>>> theirs
-=======
->>>>>>> theirs
-=======
->>>>>>> theirs
-=======
->>>>>>> theirs
 
-# Azure App Service preserves the public host in the request. Keep it in the
-# safe defaults so the admin remains reachable even when ALLOWED_HOSTS was not
-# configured in the Azure environment. Additional domains can be provided as a
-# comma-separated ALLOWED_HOSTS application setting.
+# Host público de Azure App Service. Se mantiene como valor por defecto para que
+# el admin siga siendo accesible aunque ALLOWED_HOSTS no esté configurado en el
+# entorno de Azure. Se pueden añadir más dominios con la variable ALLOWED_HOSTS
+# (lista separada por comas).
 AZURE_APP_SERVICE_HOST = (
     'backup-secretary-api-hwcybuc8grhjcjar.chilecentral-01.azurewebsites.net'
 )
@@ -49,66 +33,26 @@ ALLOWED_HOSTS = _csv_setting(
     'ALLOWED_HOSTS',
     f'localhost,127.0.0.1,{AZURE_APP_SERVICE_HOST}',
 )
+for azure_domain in ('.azurewebsites.net', '.azurecontainerapps.io'):
+    if azure_domain not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(azure_domain)
 
-# Required when the Django admin posts its login form from the HTTPS Azure URL.
-# Override with CSRF_TRUSTED_ORIGINS to add custom production domains.
+# Necesario para que el formulario de login del admin (HTTPS en Azure) pase la
+# comprobación CSRF. Se puede ampliar con CSRF_TRUSTED_ORIGINS.
 CSRF_TRUSTED_ORIGINS = _csv_setting(
     'CSRF_TRUSTED_ORIGINS',
     f'https://{AZURE_APP_SERVICE_HOST}',
 )
+for default_csrf in (
+    'https://*.azurewebsites.net',
+    'https://*.azurecontainerapps.io',
+):
+    if default_csrf not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(default_csrf)
 
-# Azure terminates TLS before forwarding the request to Django. This lets
-# Django recognize the original HTTPS request for secure cookies and CSRF.
+# Azure termina TLS antes de reenviar la petición a Django. Esto permite a
+# Django reconocer la petición HTTPS original (cookies seguras y CSRF).
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
-<<<<<<< ours
-<<<<<<< ours
-<<<<<<< ours
-<<<<<<< ours
->>>>>>> theirs
-
-# Azure App Service preserves the public host in the request. Keep it in the
-# safe defaults so the admin remains reachable even when ALLOWED_HOSTS was not
-# configured in the Azure environment. Additional domains can be provided as a
-# comma-separated ALLOWED_HOSTS application setting.
-AZURE_APP_SERVICE_HOST = (
-    'backup-secretary-api-hwcybuc8grhjcjar.chilecentral-01.azurewebsites.net'
-)
-
-
-def _csv_setting(name, default):
-    values = config(name, default=default).split(',')
-    return [value.strip() for value in values if value.strip()]
-
-
-ALLOWED_HOSTS = _csv_setting(
-    'ALLOWED_HOSTS',
-    f'localhost,127.0.0.1,{AZURE_APP_SERVICE_HOST}',
-)
-
-# Required when the Django admin posts its login form from the HTTPS Azure URL.
-# Override with CSRF_TRUSTED_ORIGINS to add custom production domains.
-CSRF_TRUSTED_ORIGINS = _csv_setting(
-    'CSRF_TRUSTED_ORIGINS',
-    f'https://{AZURE_APP_SERVICE_HOST}',
-)
-
-# Azure terminates TLS before forwarding the request to Django. This lets
-# Django recognize the original HTTPS request for secure cookies and CSRF.
-SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
-
->>>>>>> theirs
-=======
-
->>>>>>> theirs
-=======
-
->>>>>>> theirs
-=======
-
->>>>>>> theirs
-=======
-
->>>>>>> theirs
 
 # Application definition
 INSTALLED_APPS = [
@@ -281,36 +225,14 @@ else:
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 
-# ── Hosts & Dominios permitidos en Azure ────────────────────────
-allowed_hosts_raw = config(
-    "ALLOWED_HOSTS",
-    default="localhost,127.0.0.1"
-)
-ALLOWED_HOSTS = [h.strip() for h in allowed_hosts_raw.split(",") if h.strip()]
-
-# Permitir subdominios de Azure App Service y Azure Container Apps automáticamente
-for azure_domain in ['.azurewebsites.net', '.azurecontainerapps.io']:
-    if azure_domain not in ALLOWED_HOSTS:
-        ALLOWED_HOSTS.append(azure_domain)
-
-
-# ── CSRF & Orígenes de confianza ────────────────────────────────
-csrf_origins_raw = config("CSRF_TRUSTED_ORIGINS", default="")
-CSRF_TRUSTED_ORIGINS = [orig.strip() for orig in csrf_origins_raw.split(",") if orig.strip()]
-
-for default_csrf in ['https://*.azurewebsites.net', 'https://*.azurecontainerapps.io']:
-    if default_csrf not in CSRF_TRUSTED_ORIGINS:
-        CSRF_TRUSTED_ORIGINS.append(default_csrf)
-
-
-# ── Proxy SSL para Azure (Reverse Proxy / Load Balancer) ────────
-# Azure App Service y Container Apps terminan SSL en el balanceador y reenvían HTTP internamente.
-# Esta cabecera le indica a Django que la solicitud original provino de HTTPS.
-SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
-
+# ── Cookies seguras ─────────────────────────────────────────────
+# Se activan por defecto en producción. Si el login del admin entra en un
+# bucle de redirección porque Azure no envía X-Forwarded-Proto, se pueden
+# desactivar con SESSION_COOKIE_SECURE=False / CSRF_COOKIE_SECURE=False en las
+# Application Settings de Azure.
 if not DEBUG:
-    SESSION_COOKIE_SECURE = True
-    CSRF_COOKIE_SECURE = True
+    SESSION_COOKIE_SECURE = config('SESSION_COOKIE_SECURE', default=True, cast=bool)
+    CSRF_COOKIE_SECURE = config('CSRF_COOKIE_SECURE', default=True, cast=bool)
 
 
 # ── CORS (Cross-Origin Resource Sharing) ────────────────────────

@@ -1,0 +1,37 @@
+{% extends "admin/change_list.html" %}
+
+{% block content %}
+  <div class="module">
+    <h2>Leads capturados en MongoDB</h2>
+    {% if leads %}
+      <table style="width:100%; border-collapse:collapse;">
+        <thead>
+          <tr>
+            <th style="text-align:left; padding:6px;">Fecha</th>
+            <th style="text-align:left; padding:6px;">Contacto</th>
+            <th style="text-align:left; padding:6px;">Teléfono</th>
+            <th style="text-align:left; padding:6px;">Mensaje</th>
+            <th style="text-align:left; padding:6px;">Estado</th>
+            <th style="text-align:left; padding:6px;">Plataforma</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for lead in leads %}
+            <tr>
+              <td style="padding:6px;">{{ lead.created_at|date:"Y-m-d H:i" }}</td>
+              <td style="padding:6px;">{{ lead.sender_name|default:"—" }}</td>
+              <td style="padding:6px;">{{ lead.sender_phone|default:"—" }}</td>
+              <td style="padding:6px;">{{ lead.text_content|truncatechars:80 }}</td>
+              <td style="padding:6px;">{{ lead.status|default:"—" }}</td>
+              <td style="padding:6px;">{{ lead.platform|default:"—" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p>No hay leads registrados todavía.</p>
+    {% endif %}
+  </div>
+
+  {{ block.super }}
+{% endblock %}

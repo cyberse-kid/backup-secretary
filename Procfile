@@ -1,1 +1,1 @@
-web: gunicorn core.wsgi:application
+web: bash startup.sh

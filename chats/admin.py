@@ -1,45 +1,61 @@
 # chats/admin.py
 from django.contrib import admin
-from .models import Tenant, Vendedor, DeviceToken
 from django.contrib.admin import ModelAdmin
 from django.db import models as django_models
+
 from core.mongo import col
+from .models import Tenant, Vendedor, DeviceToken
+
 
 @admin.register(Tenant)
 class TenantAdmin(admin.ModelAdmin):
-    list_display  = ('name', 'slug', 'is_active', 'created_at')
+    list_display = ('name', 'slug', 'is_active', 'created_at')
     search_fields = ('name', 'slug')
 
 
 @admin.register(Vendedor)
 class VendedorAdmin(admin.ModelAdmin):
-    list_display  = ('user', 'tenant', 'phone')
-    list_filter   = ('tenant',)
+    list_display = ('user', 'tenant', 'phone')
+    list_filter = ('tenant',)
 
 
 @admin.register(DeviceToken)
 class DeviceTokenAdmin(admin.ModelAdmin):
-    list_display  = ('vendedor', 'is_active', 'updated_at')
-    list_filter   = ('is_active',)
+    list_display = ('vendedor', 'is_active', 'updated_at')
+    list_filter = ('is_active',)
 
 
 class LeadProxy(django_models.Model):
-    """Modelo falso — Django Admin lo registra pero no crea tabla en PG."""
+    """Modelo falso — Django Admin lo registra pero no crea tabla en PostgreSQL."""
     class Meta:
-        managed  = False           # no genera migración ni tabla
-        verbose_name        = 'Lead (MongoDB)'
+        managed = False  # no genera migración ni tabla
+        verbose_name = 'Lead (MongoDB)'
         verbose_name_plural = 'Leads (MongoDB)'
 
 
 class LeadProxyAdmin(ModelAdmin):
-    # Desactivamos las acciones que intentarían hacer queries SQL
+    # Desactivamos las acciones que intentarían hacer queries SQL.
     actions = None
+    show_full_result_count = False
+    list_display = ('__str__',)
 
     def get_queryset(self, request):
-        return []   # devolvemos lista vacía; usamos changelist_view
+        # El modelo no tiene tabla en PostgreSQL: devolvemos un QuerySet vacío
+        # (no ejecuta SQL) y mostramos los leads reales desde Mongo en la vista.
+        return LeadProxy.objects.none()
+
+    # Es solo de lectura.
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
     def changelist_view(self, request, extra_context=None):
-        # Leemos directamente de Mongo y pasamos al contexto
+        # Leemos directamente de Mongo y pasamos al contexto.
         tenant_id = request.GET.get('tenant', None)
         query = {'is_lead': True}
         if tenant_id:
@@ -56,6 +72,7 @@ class LeadProxyAdmin(ModelAdmin):
 
         extra_context = extra_context or {}
         extra_context['leads'] = leads
+        extra_context['title'] = 'Leads capturados (MongoDB)'
         return super().changelist_view(request, extra_context=extra_context)
 
 
