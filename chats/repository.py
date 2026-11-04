@@ -55,6 +55,54 @@ def reset_tenant(tenant_id: str) -> int:
     return result.deleted_count
 
 
+PAUSE_COLLECTION = 'chat_pauses'
+
+
+def pause_contact(tenant_id: str, phone: str, display_phone: str = '') -> bool:
+    """
+    Pausa el bot para un contacto (el negocio responde manualmente).
+    Devuelve True si el contacto no estaba pausado antes.
+    """
+    result = col(PAUSE_COLLECTION).update_one(
+        {'tenant_id': tenant_id, 'phone': phone},
+        {'$set': {
+            'tenant_id':     tenant_id,
+            'phone':         phone,
+            'display_phone': display_phone or phone,
+            'paused_at':     _now(),
+        }},
+        upsert=True,
+    )
+    return result.upserted_id is not None
+
+
+def resume_contact(tenant_id: str, phone: str) -> bool:
+    """Reactiva el bot para un contacto. Devuelve True si estaba pausado."""
+    result = col(PAUSE_COLLECTION).delete_one({
+        'tenant_id': tenant_id,
+        'phone':     phone,
+    })
+    return result.deleted_count > 0
+
+
+def is_contact_paused(tenant_id: str, phone: str) -> bool:
+    if not phone:
+        return False
+    return col(PAUSE_COLLECTION).find_one({
+        'tenant_id': tenant_id,
+        'phone':     phone,
+    }) is not None
+
+
+def list_paused_contacts(tenant_id: str) -> list:
+    cursor = (
+        col(PAUSE_COLLECTION)
+        .find({'tenant_id': tenant_id})
+        .sort('paused_at', -1)
+    )
+    return list(cursor)
+
+
 def find_by_message_id(tenant_id: str, message_id: str) -> Optional[dict]:
     """Busca una interacción ya procesada con el mismo ID de WhatsApp."""
     if not message_id:

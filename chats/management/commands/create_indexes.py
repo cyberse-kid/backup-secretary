@@ -24,4 +24,9 @@ class Command(BaseCommand):
         c.create_index([('tenant_id', ASCENDING), ('message_id', ASCENDING)],
                        name='tenant_message_id', sparse=True)
 
+        # Contactos con el bot pausado (el negocio responde manualmente)
+        p = col('chat_pauses')
+        p.create_index([('tenant_id', ASCENDING), ('phone', ASCENDING)],
+                       name='tenant_phone', unique=True)
+
         self.stdout.write(self.style.SUCCESS('Índices creados correctamente'))

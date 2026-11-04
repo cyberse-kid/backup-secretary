@@ -180,6 +180,9 @@ WHATSAPP_CONVERSATION_RESET_HOURS = config(
 # Contraseña para reiniciar un chat desde WhatsApp (#reset <password>) o por API.
 # Si está vacía, la función de reinicio queda deshabilitada.
 CHAT_RESET_PASSWORD = config('CHAT_RESET_PASSWORD', default='')
+# Contraseña para pausar/reactivar el bot por contacto (#stop / #start).
+# Si está vacía, se usa CHAT_RESET_PASSWORD.
+CHAT_CONTROL_PASSWORD = config('CHAT_CONTROL_PASSWORD', default='')
 # Pausa opcional antes de responder (segundos). 0 = sin pausa.
 WHATSAPP_RESPONSE_DELAY_SECONDS = config(
     'WHATSAPP_RESPONSE_DELAY_SECONDS', default=0.0, cast=float

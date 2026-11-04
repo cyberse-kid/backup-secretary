@@ -28,6 +28,10 @@ from .repository import (
     find_recent_bot_response,
     reset_session,
     reset_tenant,
+    pause_contact,
+    resume_contact,
+    is_contact_paused,
+    list_paused_contacts,
 )
 from .groq_service import get_response
 from .audio_service import transcribe
@@ -157,6 +161,112 @@ def _truthy(value) -> bool:
     return str(value).strip().lower() in ('true', '1', 'yes', 'si', 'sí', 'all')
 
 
+# ── Pausar / reactivar el bot por contacto (solo testing / uso del negocio) ──
+
+_CONTROL_COMMANDS = {
+    'stop':    'stop',
+    'pausar':  'stop',
+    'detener': 'stop',
+    'start':   'start',
+    'reanudar': 'start',
+    'activar': 'start',
+    'status':  'status',
+    'pausados': 'status',
+    'estado':  'status',
+}
+
+_CONTROL_COMMAND_RE = re.compile(
+    r'^\s*[#/!.]\s*(?P<command>[a-zA-ZáéíóúñÁÉÍÓÚÑ]+)\b\s*(?P<args>.*)$',
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _parse_control_command(message: str):
+    """
+    Devuelve (acción, argumentos) si el mensaje es un comando de control,
+    o None si es un mensaje normal.
+
+    Acciones: stop | start | status
+    """
+    match = _CONTROL_COMMAND_RE.match(message or '')
+    if not match:
+        return None
+    action = _CONTROL_COMMANDS.get(match.group('command').strip().lower())
+    if not action:
+        return None
+    return action, (match.group('args') or '').strip()
+
+
+def _phone_key(value: str) -> str:
+    """
+    Normaliza un teléfono para compararlo: solo dígitos. Para números
+    chilenos deja los últimos 9 dígitos (9XXXXXXXX), así da lo mismo escribir
+    +56912345678 o 912345678.
+    """
+    digits = re.sub(r'\D', '', value or '')
+    if digits.startswith('56') and len(digits) > 9:
+        digits = digits[-9:]
+    return digits
+
+
+def _display_phone(value: str) -> str:
+    raw = (value or '').strip().strip('"\'')
+    digits = _phone_key(raw)
+    if len(digits) == 9:
+        return f'+56{digits}'
+    return raw
+
+
+def _control_password() -> str:
+    """Contraseña de control: CHAT_CONTROL_PASSWORD o, si no, CHAT_RESET_PASSWORD."""
+    return (
+        getattr(settings, 'CHAT_CONTROL_PASSWORD', '')
+        or getattr(settings, 'CHAT_RESET_PASSWORD', '')
+    )
+
+
+def _control_password_ok(candidate: str) -> bool:
+    expected = _control_password()
+    if not expected:
+        return False
+    return hmac.compare_digest(
+        (candidate or '').encode('utf-8'),
+        expected.encode('utf-8'),
+    )
+
+
+def _split_phone_and_password(args: str):
+    """
+    Separa los argumentos de #stop/#start: '<teléfono> <contraseña>'.
+    La contraseña es la última palabra, así el teléfono puede llevar espacios.
+    """
+    args = (args or '').strip()
+    if not args:
+        return '', ''
+    parts = args.rsplit(None, 1)
+    if len(parts) == 1:
+        return parts[0].strip().strip('"\''), ''
+    phone_part, password = parts
+    return phone_part.strip().strip('"\''), password.strip()
+
+
+def _control_payload(reply: str, action: str, paused: bool) -> dict:
+    return {
+        'reply':              reply,
+        'control':            action,
+        'paused':             paused,
+        'is_lead':            False,
+        'wants_call':         False,
+        'interview_complete': False,
+    }
+
+
+def _paused_payload() -> dict:
+    payload = _ignored_payload('paused')
+    payload['paused'] = True
+    return payload
+
+
 
 # ── Mixin compartido ─────────────────────────────────────────────────────────
 
@@ -273,11 +383,80 @@ class WhatsAppMessageView(TenantMixin, APIView):
                     session_id,
                 ))
 
+            # ── 0b) Pausar / reactivar el bot para un contacto.
+            # También se intercepta antes de las guardas y no se guarda en Mongo.
+            control = _parse_control_command(message)
+            if control is not None:
+                action, args = control
+                if not _control_password():
+                    return Response(_control_payload(
+                        'El control del bot está deshabilitado.',
+                        action, False,
+                    ))
+
+                if action == 'status':
+                    if not _control_password_ok(args):
+                        return Response(_control_payload(
+                            'No pude consultar los chats pausados: '
+                            'contraseña incorrecta.',
+                            action, False,
+                        ))
+                    paused = list_paused_contacts(tenant_id)
+                    if not paused:
+                        reply = 'No hay chats pausados.'
+                    else:
+                        numbers = [
+                            str(doc.get('display_phone') or doc.get('phone'))
+                            for doc in paused
+                        ]
+                        reply = 'Chats pausados:\n' + '\n'.join(numbers)
+                    return Response(_control_payload(reply, action, False))
+
+                phone_token, password = _split_phone_and_password(args)
+                phone = _phone_key(phone_token)
+                if not phone:
+                    return Response(_control_payload(
+                        f'Uso: #{action} +569XXXXXXXX <contraseña>',
+                        action, False,
+                    ))
+                if not _control_password_ok(password):
+                    return Response(_control_payload(
+                        'No pude cambiar el control del chat: '
+                        'contraseña incorrecta.',
+                        action, False,
+                    ))
+
+                display = _display_phone(phone_token)
+                if action == 'stop':
+                    pause_contact(tenant_id, phone, display)
+                    logger.info(
+                        "Bot pausado para %s (tenant=%s)", display, tenant_id
+                    )
+                    return Response(_control_payload(
+                        f'Listo, pausé el bot para {display}. '
+                        'Ahora puedes responder tú. '
+                        f'Para reactivarlo: #start {display} <contraseña>.',
+                        action, True,
+                    ))
+
+                resume_contact(tenant_id, phone)
+                logger.info(
+                    "Bot reactivado para %s (tenant=%s)", display, tenant_id
+                )
+                return Response(_control_payload(
+                    f'Listo, reactivé el bot para {display}.',
+                    action, False,
+                ))
+
             # ── 1) Mensaje enviado por el propio negocio (si la app lo informa).
             if _is_outgoing(data):
                 return Response(_ignored_payload('outgoing_message'))
 
-            # ── 2) ID de WhatsApp ya procesado (wamid / message_id).
+            # ── 2) Chat pausado manualmente por el negocio: no responder.
+            if is_contact_paused(tenant_id, _phone_key(contact_phone)):
+                return Response(_paused_payload())
+
+            # ── 3) ID de WhatsApp ya procesado (wamid / message_id).
             message_id = str(
                 data.get('message_id') or data.get('wamid') or ''
             ).strip()
@@ -286,7 +465,7 @@ class WhatsAppMessageView(TenantMixin, APIView):
                 if previous:
                     return Response(_duplicate_payload(previous))
 
-            # ── 3) Auto-eco: el texto es la última respuesta que envió el bot.
+            # ── 4) Auto-eco: el texto es la última respuesta que envió el bot.
             echo = find_last_bot_response(
                 session_id,
                 settings.WHATSAPP_SELF_MESSAGE_WINDOW_SECONDS,
@@ -306,7 +485,7 @@ class WhatsAppMessageView(TenantMixin, APIView):
                     'own_message', str(echo.get('_id', ''))
                 ))
 
-            # ── 4) Mismo mensaje del cliente ya respondido hace poco.
+            # ── 5) Mismo mensaje del cliente ya respondido hace poco.
             repeated = find_recent_by_text(
                 session_id,
                 message,
@@ -315,12 +494,12 @@ class WhatsAppMessageView(TenantMixin, APIView):
             if repeated:
                 return Response(_duplicate_payload(repeated))
 
-            # ── 5) Pausa opcional antes de responder.
+            # ── 6) Pausa opcional antes de responder.
             delay = getattr(settings, 'WHATSAPP_RESPONSE_DELAY_SECONDS', 0) or 0
             if delay > 0:
                 time.sleep(delay)
 
-            # ── 6) ID determinista: corta duplicados concurrentes entre workers.
+            # ── 7) ID determinista: corta duplicados concurrentes entre workers.
             interaction_id = _dedupe_id(tenant_id, session_id, message)
             try:
                 create_interaction({
@@ -388,6 +567,8 @@ class WhatsAppAudioView(TenantMixin, APIView):
             return Response({'error': 'audio requerido'}, status=400)
         if _is_outgoing(request.data):
             return Response(_ignored_payload('outgoing_message'))
+        if is_contact_paused(tenant_id, _phone_key(contact_phone)):
+            return Response(_paused_payload())
 
         fmt = audio_file.name.split('.')[-1].lower()
         tmp = tempfile.NamedTemporaryFile(suffix=f'.{fmt}', delete=False)

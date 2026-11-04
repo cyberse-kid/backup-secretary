@@ -121,6 +121,83 @@ Respuesta:
 Errores: `403` si la contraseña es incorrecta o el reinicio está deshabilitado;
 `400` si falta `contact_phone` y no se envió `all: true`.
 
+## Pausar / reactivar el bot para un contacto
+
+Sirve para que el negocio responda manualmente a un cliente sin apagar toda la
+app. Mientras un contacto está pausado, el backend **no llama a Groq ni guarda
+mensajes** de esa conversación y devuelve `reply: ""` para que la app no escriba
+nada. Los demás contactos siguen funcionando normal.
+
+Estos comandos usan `CHAT_CONTROL_PASSWORD`; si esa variable está vacía, se usa
+`CHAT_RESET_PASSWORD`. Si ambas están vacías, el control queda deshabilitado.
+
+Todos se envían **por WhatsApp al número del negocio** (desde tu otro celular) y
+se interceptan antes de las guardas anti-eco/anti-duplicados. No se guardan en
+MongoDB.
+
+### Pausar un contacto
+
+```text
+#stop +56912345678 TU_CONTRASEÑA
+```
+
+La contraseña va al final. El teléfono puede ir con `+`, sin `+` o con espacios.
+
+Respuesta:
+
+```json
+{
+  "reply": "Listo, pausé el bot para +56912345678. Ahora puedes responder tú. Para reactivarlo: #start +56912345678 <contraseña>.",
+  "control": "stop",
+  "paused": true,
+  "is_lead": false,
+  "wants_call": false,
+  "interview_complete": false
+}
+```
+
+Desde ese momento, cuando ese cliente escriba, el backend responde:
+
+```json
+{
+  "reply": "",
+  "ignored": true,
+  "reason": "paused",
+  "paused": true,
+  "is_lead": false,
+  "wants_call": false,
+  "interview_complete": false
+}
+```
+
+La app **no debe escribir nada** cuando `reply` viene vacío.
+
+### Reactivar un contacto
+
+```text
+#start +56912345678 TU_CONTRASEÑA
+```
+
+También funcionan `#pausar`, `#detener`, `#reanudar` y `#activar`.
+
+> El historial no se borra al pausar ni al reactivar. Si mientras respondiste
+> manualmente la conversación cambió mucho, conviene hacer `#reset` antes de
+> `#start` para que el bot no arrastre contexto viejo.
+
+### Ver contactos pausados
+
+```text
+#status TU_CONTRASEÑA
+```
+
+También funciona `#pausados` o `#estado`. Devuelve un texto como:
+
+```text
+Chats pausados:
++56912345678
++56987654321
+```
+
 ## Cómo se evita el doble mensaje
 
 1. **`from_me`**: si la app manda `from_me: true` para sus propios mensajes, el
@@ -148,6 +225,7 @@ Errores: `403` si la contraseña es incorrecta o el reinicio está deshabilitado
 | `WHATSAPP_CONVERSATION_RESET_HOURS` | `12` | Si el cliente vuelve después de estas horas, se ignora el historial anterior |
 | `WHATSAPP_RESPONSE_DELAY_SECONDS` | `0` | Pausa artificial antes de responder (no recomendada) |
 | `CHAT_RESET_PASSWORD` | vacío | Contraseña para reiniciar chats. Vacío = reinicio deshabilitado |
+| `CHAT_CONTROL_PASSWORD` | vacío | Contraseña para `#stop` / `#start` / `#status`. Vacío = usa `CHAT_RESET_PASSWORD` |
 
 ## Sobre agregar latencia
 
