@@ -66,6 +66,7 @@ lo fuerza. `startup.sh` ejecuta, en orden:
 ```text
 python manage.py migrate --noinput
 python manage.py collectstatic --noinput
+python manage.py create_indexes
 python manage.py createsuperuser --noinput   (si hay variables DJANGO_SUPERUSER_*)
 gunicorn --bind 0.0.0.0:${PORT:-8000} core.wsgi:application
 ```

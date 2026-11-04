@@ -8,6 +8,9 @@ python manage.py migrate --noinput
 echo "==> Recolectando archivos estáticos (admin, DRF, etc.)"
 python manage.py collectstatic --noinput
 
+echo "==> Creando índices de MongoDB"
+python manage.py create_indexes || true
+
 # Crea el superusuario del admin si configuraste estas Application Settings:
 #   DJANGO_SUPERUSER_USERNAME, DJANGO_SUPERUSER_EMAIL, DJANGO_SUPERUSER_PASSWORD
 if [ -n "$DJANGO_SUPERUSER_PASSWORD" ] && [ -n "$DJANGO_SUPERUSER_USERNAME" ]; then

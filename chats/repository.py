@@ -1,5 +1,5 @@
 # chats/repository.py
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Optional
 import uuid
 from core.mongo import col
@@ -14,7 +14,7 @@ def _now():
 def create_interaction(data: dict) -> str:
     """Inserta una interacción nueva y devuelve su ID."""
     doc = {
-        '_id':          str(uuid.uuid4()),
+        '_id':          data.get('_id') or str(uuid.uuid4()),
         'tenant_id':    data['tenant_id'],
         'session_id':   data['session_id'],
         'message_type': data.get('message_type', 'text'),   # text | audio | mixed
@@ -23,6 +23,7 @@ def create_interaction(data: dict) -> str:
         'sender_name':  data.get('sender_name', ''),
         'text_content': data.get('text_content', ''),
         'audio':        data.get('audio'),
+        'message_id':   data.get('message_id', ''),
         'bot_response': '',
         'status':       'pending',     # pending → processing → responded → lead_captured
         'is_lead':      False,
@@ -37,6 +38,63 @@ def create_interaction(data: dict) -> str:
 
 def get_interaction(interaction_id: str) -> Optional[dict]:
     return col(COLLECTION).find_one({'_id': interaction_id})
+
+
+def find_by_message_id(tenant_id: str, message_id: str) -> Optional[dict]:
+    """Busca una interacción ya procesada con el mismo ID de WhatsApp."""
+    if not message_id:
+        return None
+    return col(COLLECTION).find_one({
+        'tenant_id':  tenant_id,
+        'message_id': message_id,
+    })
+
+
+def find_recent_by_text(session_id: str, text_content: str,
+                        window_seconds: int) -> Optional[dict]:
+    """Mensaje idéntico ya respondido dentro de la ventana anti-duplicados."""
+    since = _now() - timedelta(seconds=window_seconds)
+    return col(COLLECTION).find_one(
+        {
+            'session_id':   session_id,
+            'text_content': text_content,
+            'bot_response': {'$nin': ['', None]},
+            'updated_at':   {'$gte': since},
+        },
+        sort=[('updated_at', -1)],
+    )
+
+
+def find_last_bot_response(session_id: str,
+                           window_seconds: int) -> Optional[dict]:
+    """Última respuesta del bot en la sesión (para detectar el auto-eco)."""
+    since = _now() - timedelta(seconds=window_seconds)
+    return col(COLLECTION).find_one(
+        {
+            'session_id':   session_id,
+            'bot_response': {'$nin': ['', None]},
+            'updated_at':   {'$gte': since},
+        },
+        sort=[('updated_at', -1)],
+    )
+
+
+def find_recent_bot_response(tenant_id: str, text_content: str,
+                             window_seconds: int) -> Optional[dict]:
+    """
+    Busca el texto exacto entre las respuestas recientes del bot del tenant.
+    Sirve cuando la app reenvía el mensaje del bot con otro número de contacto
+    (por ejemplo, el del negocio) y cambia la sesión.
+    """
+    since = _now() - timedelta(seconds=window_seconds)
+    return col(COLLECTION).find_one(
+        {
+            'tenant_id':    tenant_id,
+            'bot_response': text_content,
+            'updated_at':   {'$gte': since},
+        },
+        sort=[('updated_at', -1)],
+    )
 
 
 def update_bot_response(

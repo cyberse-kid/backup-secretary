@@ -157,6 +157,28 @@ GROQ_API_KEY  = config('GROQ_API_KEY', default='')
 GROQ_MODEL    = config('GROQ_MODEL', default='openai/gpt-oss-120b')
 
 
+# ── WhatsApp: anti-eco y anti-duplicados ────────────────────────
+# Si la app Android vuelve a mandar el mensaje que el propio bot acaba de
+# escribir, se ignora (evita que la app "se lea a sí misma").
+WHATSAPP_SELF_MESSAGE_WINDOW_SECONDS = config(
+    'WHATSAPP_SELF_MESSAGE_WINDOW_SECONDS', default=180, cast=int
+)
+# Si llega dos veces el mismo mensaje del cliente en esta ventana, se responde
+# una sola vez.
+WHATSAPP_DUPLICATE_WINDOW_SECONDS = config(
+    'WHATSAPP_DUPLICATE_WINDOW_SECONDS', default=30, cast=int
+)
+# Tamaño del bloque para el ID determinista anti-duplicados concurrentes.
+WHATSAPP_DEDUPE_BUCKET_SECONDS = config(
+    'WHATSAPP_DEDUPE_BUCKET_SECONDS', default=10, cast=int
+)
+# Pausa opcional antes de responder (segundos). 0 = sin pausa.
+WHATSAPP_RESPONSE_DELAY_SECONDS = config(
+    'WHATSAPP_RESPONSE_DELAY_SECONDS', default=0.0, cast=float
+)
+
+
+
 # ── Firebase ────────────────────────────────────────────────────
 FIREBASE_CREDENTIALS_PATH = config('FIREBASE_CREDENTIALS_PATH', default='firebase.json')
 
@@ -177,8 +199,8 @@ AUTH_PASSWORD_VALIDATORS = [
 
 
 # ── Internationalization ────────────────────────────────────────
-LANGUAGE_CODE = 'es-mx'
-TIME_ZONE     = 'America/Mexico_City'
+LANGUAGE_CODE = 'es-cl'
+TIME_ZONE     = 'America/Santiago'
 USE_I18N      = True
 USE_TZ        = True
 

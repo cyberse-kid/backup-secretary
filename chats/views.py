@@ -1,9 +1,13 @@
 # chats/views.py
 import os
+import time
+import hashlib
 import tempfile
 import traceback
 import logging
 from django.conf import settings
+
+from pymongo.errors import DuplicateKeyError
 
 logger = logging.getLogger(__name__)
 
@@ -16,9 +20,77 @@ from .repository import (
     update_bot_response,
     list_leads,
     get_interaction,
+    find_by_message_id,
+    find_recent_by_text,
+    find_last_bot_response,
+    find_recent_bot_response,
 )
 from .groq_service import get_response
 from .audio_service import transcribe
+
+
+# ── Utilidades anti-eco / anti-duplicados ────────────────────────────────────
+
+_OUTGOING_FLAGS = (
+    'from_me', 'fromMe', 'is_outgoing', 'outgoing', 'sent_by_business',
+)
+
+
+def _normalize(text: str) -> str:
+    """Normaliza espacios y mayúsculas para comparar mensajes."""
+    return ' '.join((text or '').split()).strip().casefold()
+
+
+def _is_outgoing(data) -> bool:
+    """La app puede avisar que el mensaje lo envió el propio negocio."""
+    for key in _OUTGOING_FLAGS:
+        value = data.get(key)
+        if value is True:
+            return True
+        if str(value).strip().lower() in ('true', '1', 'yes', 'si', 'sí'):
+            return True
+    return False
+
+
+def _ignored_payload(reason: str, interaction_id: str = '') -> dict:
+    payload = {
+        'reply':              '',
+        'is_lead':            False,
+        'wants_call':         False,
+        'interview_complete': False,
+        'ignored':            True,
+        'reason':             reason,
+    }
+    if interaction_id:
+        payload['interaction_id'] = interaction_id
+    return payload
+
+
+def _duplicate_payload(doc: dict) -> dict:
+    payload = _ignored_payload('duplicate', str(doc.get('_id', '')))
+    payload.update({
+        'duplicate':   True,
+        'previous_reply': doc.get('bot_response', ''),
+        'is_lead':     bool(doc.get('is_lead')),
+        'wants_call':  bool(doc.get('wants_call')),
+        'interview_complete': bool(doc.get('interview_complete')),
+    })
+    return payload
+
+
+def _dedupe_id(tenant_id: str, session_id: str, message: str) -> str:
+    """
+    ID determinista por mensaje + ventana corta. Si la app manda el mismo
+    mensaje dos veces casi al mismo tiempo (incluso en workers distintos),
+    el segundo insert choca contra el _id y se descarta.
+    """
+    bucket_seconds = max(
+        5, getattr(settings, 'WHATSAPP_DEDUPE_BUCKET_SECONDS', 10)
+    )
+    bucket = int(time.time() // bucket_seconds)
+    seed = f'{tenant_id}|{session_id}|{_normalize(message)}|{bucket}'
+    return hashlib.sha256(seed.encode('utf-8')).hexdigest()
+
 
 
 # ── Mixin compartido ─────────────────────────────────────────────────────────
@@ -109,15 +181,70 @@ class WhatsAppMessageView(TenantMixin, APIView):
 
             session_id = f"{tenant_id}_{contact_phone}"
 
-            interaction_id = create_interaction({
-                'tenant_id':    tenant_id,
-                'session_id':   session_id,
-                'message_type': message_type,
-                'platform':     'whatsapp',
-                'sender_phone': contact_phone,
-                'sender_name':  contact_name,
-                'text_content': message,
-            })
+            # ── 1) Mensaje enviado por el propio negocio (si la app lo informa).
+            if _is_outgoing(data):
+                return Response(_ignored_payload('outgoing_message'))
+
+            # ── 2) ID de WhatsApp ya procesado (wamid / message_id).
+            message_id = str(
+                data.get('message_id') or data.get('wamid') or ''
+            ).strip()
+            if message_id:
+                previous = find_by_message_id(tenant_id, message_id)
+                if previous:
+                    return Response(_duplicate_payload(previous))
+
+            # ── 3) Auto-eco: el texto es la última respuesta que envió el bot.
+            echo = find_last_bot_response(
+                session_id,
+                settings.WHATSAPP_SELF_MESSAGE_WINDOW_SECONDS,
+            )
+            if not (
+                echo and _normalize(echo.get('bot_response')) == _normalize(message)
+            ):
+                echo = find_recent_bot_response(
+                    tenant_id,
+                    message,
+                    settings.WHATSAPP_SELF_MESSAGE_WINDOW_SECONDS,
+                )
+            if echo and (
+                _normalize(echo.get('bot_response')) == _normalize(message)
+            ):
+                return Response(_ignored_payload(
+                    'own_message', str(echo.get('_id', ''))
+                ))
+
+            # ── 4) Mismo mensaje del cliente ya respondido hace poco.
+            repeated = find_recent_by_text(
+                session_id,
+                message,
+                settings.WHATSAPP_DUPLICATE_WINDOW_SECONDS,
+            )
+            if repeated:
+                return Response(_duplicate_payload(repeated))
+
+            # ── 5) Pausa opcional antes de responder.
+            delay = getattr(settings, 'WHATSAPP_RESPONSE_DELAY_SECONDS', 0) or 0
+            if delay > 0:
+                time.sleep(delay)
+
+            # ── 6) ID determinista: corta duplicados concurrentes entre workers.
+            interaction_id = _dedupe_id(tenant_id, session_id, message)
+            try:
+                create_interaction({
+                    '_id':          interaction_id,
+                    'tenant_id':    tenant_id,
+                    'session_id':   session_id,
+                    'message_type': message_type,
+                    'platform':     'whatsapp',
+                    'sender_phone': contact_phone,
+                    'sender_name':  contact_name,
+                    'text_content': message,
+                    'message_id':   message_id,
+                })
+            except DuplicateKeyError:
+                existing = get_interaction(interaction_id) or {}
+                return Response(_duplicate_payload(existing))
 
             result = get_response(session_id, message)
             update_bot_response(
@@ -167,6 +294,8 @@ class WhatsAppAudioView(TenantMixin, APIView):
             return Response({'error': 'contact_phone requerido'}, status=400)
         if not audio_file:
             return Response({'error': 'audio requerido'}, status=400)
+        if _is_outgoing(request.data):
+            return Response(_ignored_payload('outgoing_message'))
 
         fmt = audio_file.name.split('.')[-1].lower()
         tmp = tempfile.NamedTemporaryFile(suffix=f'.{fmt}', delete=False)

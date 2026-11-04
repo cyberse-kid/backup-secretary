@@ -19,5 +19,9 @@ class Command(BaseCommand):
                        name='tenant_leads')
         c.create_index([('session_id', ASCENDING)],
                        name='session')
+        c.create_index([('tenant_id', ASCENDING), ('updated_at', DESCENDING)],
+                       name='tenant_updated')
+        c.create_index([('tenant_id', ASCENDING), ('message_id', ASCENDING)],
+                       name='tenant_message_id', sparse=True)
 
         self.stdout.write(self.style.SUCCESS('Índices creados correctamente'))
