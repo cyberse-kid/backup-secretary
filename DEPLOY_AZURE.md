@@ -42,6 +42,7 @@ Application settings**, revisa/agrega:
 | `POSTGRES_SSLMODE` | `require` |
 | `MONGO_URI`, `MONGO_DB_NAME` | Azure Cosmos DB for MongoDB |
 | `GROQ_API_KEY`, `GROQ_MODEL` | API de Groq |
+| `CHAT_RESET_PASSWORD` | Contraseña para reiniciar chats desde WhatsApp (`#reset <clave>`) o por API. Si se omite, el reinicio queda deshabilitado |
 | `REDIS_URL` | Azure Cache for Redis (`rediss://...`) |
 | `DJANGO_SUPERUSER_USERNAME` | Usuario del admin que quieras crear |
 | `DJANGO_SUPERUSER_EMAIL` | Correo del admin |

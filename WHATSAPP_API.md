@@ -45,6 +45,82 @@ Mensaje ignorado (eco o duplicado):
 > **no escribas nada en WhatsApp**. Eso evita las respuestas dobles y los bucles
 > en los que la app se lee a sí misma.
 
+## Reiniciar un chat (solo testing)
+
+Se puede reiniciar el historial de una conversación de dos formas. Ambas usan la
+contraseña configurada en la variable de entorno `CHAT_RESET_PASSWORD`. Si la
+variable está vacía, el reinicio queda deshabilitado.
+
+### 1. Desde WhatsApp
+
+El tester escribe desde el teléfono del cliente:
+
+```text
+#reset TU_CONTRASEÑA
+```
+
+También funciona con `/reset`, `!reset` o `reiniciar chat`:
+
+```text
+/reset TU_CONTRASEÑA
+reiniciar chat TU_CONTRASEÑA
+```
+
+El comando se intercepta **antes** de las guardas anti-eco/anti-duplicados, no se
+guarda en MongoDB y no consume Groq. La respuesta viene con `reset: true`:
+
+```json
+{
+  "reply": "Listo, reinicié este chat. Borré 6 mensajes. Puedes escribir de nuevo para empezar.",
+  "reset": true,
+  "deleted": 6,
+  "session_id": "tenant_+56911111111",
+  "is_lead": false,
+  "wants_call": false,
+  "interview_complete": false
+}
+```
+
+> El tester debe enviar el comando **desde el teléfono del cliente**, porque la
+> app solo reenvía los mensajes entrantes. El mensaje de confirmación lo escribe
+> la app; luego el backend lo descarta como eco.
+
+### 2. Por API
+
+`POST /api/whatsapp/reset/` (requiere JWT con `tenant_id`).
+
+Borrar una conversación:
+
+```json
+{
+  "password": "TU_CONTRASEÑA",
+  "contact_phone": "+56911111111"
+}
+```
+
+Borrar todas las conversaciones del tenant:
+
+```json
+{
+  "password": "TU_CONTRASEÑA",
+  "all": true
+}
+```
+
+Respuesta:
+
+```json
+{
+  "reset": true,
+  "scope": "session",
+  "session_id": "tenant_+56911111111",
+  "deleted": 6
+}
+```
+
+Errores: `403` si la contraseña es incorrecta o el reinicio está deshabilitado;
+`400` si falta `contact_phone` y no se envió `all: true`.
+
 ## Cómo se evita el doble mensaje
 
 1. **`from_me`**: si la app manda `from_me: true` para sus propios mensajes, el
@@ -71,6 +147,7 @@ Mensaje ignorado (eco o duplicado):
 | `WHATSAPP_DEDUPE_BUCKET_SECONDS` | `10` | Bloque del ID determinista concurrente |
 | `WHATSAPP_CONVERSATION_RESET_HOURS` | `12` | Si el cliente vuelve después de estas horas, se ignora el historial anterior |
 | `WHATSAPP_RESPONSE_DELAY_SECONDS` | `0` | Pausa artificial antes de responder (no recomendada) |
+| `CHAT_RESET_PASSWORD` | vacío | Contraseña para reiniciar chats. Vacío = reinicio deshabilitado |
 
 ## Sobre agregar latencia
 

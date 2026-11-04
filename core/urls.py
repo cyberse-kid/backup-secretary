@@ -12,6 +12,7 @@ from chats.views import (
     LeadStatusView,
     WhatsAppMessageView,
     WhatsAppAudioView,
+    ResetChatView,
     RegisterDeviceView,
 )
 
@@ -31,6 +32,7 @@ urlpatterns = [
     # WhatsApp — llamados desde la app Android
     path('api/whatsapp/message/',     WhatsAppMessageView.as_view()),
     path('api/whatsapp/audio/',       WhatsAppAudioView.as_view()),
+    path('api/whatsapp/reset/',       ResetChatView.as_view()),
 
     # Leads
     path('api/leads/',                             LeadListView.as_view()),

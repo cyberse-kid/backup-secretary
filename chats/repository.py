@@ -40,6 +40,21 @@ def get_interaction(interaction_id: str) -> Optional[dict]:
     return col(COLLECTION).find_one({'_id': interaction_id})
 
 
+def reset_session(tenant_id: str, session_id: str) -> int:
+    """Borra todo el historial de una conversación. Devuelve cuántos borró."""
+    result = col(COLLECTION).delete_many({
+        'tenant_id':  tenant_id,
+        'session_id': session_id,
+    })
+    return result.deleted_count
+
+
+def reset_tenant(tenant_id: str) -> int:
+    """Borra todas las conversaciones de un tenant. Devuelve cuántas borró."""
+    result = col(COLLECTION).delete_many({'tenant_id': tenant_id})
+    return result.deleted_count
+
+
 def find_by_message_id(tenant_id: str, message_id: str) -> Optional[dict]:
     """Busca una interacción ya procesada con el mismo ID de WhatsApp."""
     if not message_id:

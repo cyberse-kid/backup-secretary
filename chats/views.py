@@ -1,5 +1,7 @@
 # chats/views.py
 import os
+import re
+import hmac
 import time
 import hashlib
 import tempfile
@@ -24,6 +26,8 @@ from .repository import (
     find_recent_by_text,
     find_last_bot_response,
     find_recent_bot_response,
+    reset_session,
+    reset_tenant,
 )
 from .groq_service import get_response
 from .audio_service import transcribe
@@ -90,6 +94,67 @@ def _dedupe_id(tenant_id: str, session_id: str, message: str) -> str:
     bucket = int(time.time() // bucket_seconds)
     seed = f'{tenant_id}|{session_id}|{_normalize(message)}|{bucket}'
     return hashlib.sha256(seed.encode('utf-8')).hexdigest()
+
+
+# ── Reinicio de chat con contraseña (solo para testing) ─────────────────────
+
+_RESET_COMMAND_RE = re.compile(
+    r'^\s*(?:[#/!.]\s*reset|reiniciar\s+(?:el\s+)?chat)\b\s*(?P<password>.*)$',
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _parse_reset_command(message: str):
+    """
+    Devuelve la contraseña si el mensaje es un comando de reinicio.
+    Devuelve None si es un mensaje normal.
+
+    Formatos aceptados:
+      #reset <contraseña>
+      /reset <contraseña>
+      !reset <contraseña>
+      reiniciar chat <contraseña>
+    """
+    match = _RESET_COMMAND_RE.match(message or '')
+    if not match:
+        return None
+    return (match.group('password') or '').strip()
+
+
+def _reset_password_configured() -> bool:
+    return bool(getattr(settings, 'CHAT_RESET_PASSWORD', ''))
+
+
+def _reset_password_ok(candidate: str) -> bool:
+    """Compara la contraseña en tiempo constante."""
+    expected = getattr(settings, 'CHAT_RESET_PASSWORD', '') or ''
+    if not expected:
+        return False
+    return hmac.compare_digest(
+        (candidate or '').encode('utf-8'),
+        expected.encode('utf-8'),
+    )
+
+
+def _reset_payload(reply: str, deleted: int, session_id: str = '',
+                   reset: bool = True) -> dict:
+    payload = {
+        'reply':              reply,
+        'reset':              reset,
+        'deleted':            deleted,
+        'is_lead':            False,
+        'wants_call':         False,
+        'interview_complete': False,
+    }
+    if session_id:
+        payload['session_id'] = session_id
+    return payload
+
+
+def _truthy(value) -> bool:
+    if value is True:
+        return True
+    return str(value).strip().lower() in ('true', '1', 'yes', 'si', 'sí', 'all')
 
 
 
@@ -180,6 +245,33 @@ class WhatsAppMessageView(TenantMixin, APIView):
                 return Response({'error': 'message requerido'}, status=400)
 
             session_id = f"{tenant_id}_{contact_phone}"
+
+            # ── 0) Reinicio manual del chat (solo testing, con contraseña).
+            # Va antes de las guardas anti-eco/duplicados y NO se guarda en
+            # Mongo, para que la contraseña no quede persistida.
+            reset_password = _parse_reset_command(message)
+            if reset_password is not None:
+                if not _reset_password_configured():
+                    return Response(_reset_payload(
+                        'El reinicio de chat está deshabilitado.', 0, session_id,
+                        reset=False,
+                    ))
+                if not _reset_password_ok(reset_password):
+                    return Response(_reset_payload(
+                        'No pude reiniciar el chat: contraseña incorrecta.',
+                        0, session_id, reset=False,
+                    ))
+                deleted = reset_session(tenant_id, session_id)
+                logger.info(
+                    "Chat reiniciado por comando: sesión=%s borrados=%s",
+                    session_id, deleted,
+                )
+                return Response(_reset_payload(
+                    f'Listo, reinicié este chat. Borré {deleted} mensajes. '
+                    'Puedes escribir de nuevo para empezar.',
+                    deleted,
+                    session_id,
+                ))
 
             # ── 1) Mensaje enviado por el propio negocio (si la app lo informa).
             if _is_outgoing(data):
@@ -348,6 +440,69 @@ class WhatsAppAudioView(TenantMixin, APIView):
             })
         finally:
             os.unlink(tmp.name)
+
+
+# ── Reinicio de chat por API (solo testing) ──────────────────────────────────
+
+class ResetChatView(TenantMixin, APIView):
+    """
+    POST /api/whatsapp/reset/
+    Borra el historial de un chat (o de todos los chats del tenant).
+
+    Body JSON:
+      {
+        "password": "clave-configurada-en-CHAT_RESET_PASSWORD",
+        "contact_phone": "+56911111111",   # para borrar una sola conversación
+        "all": true                        # o true para borrar todo el tenant
+      }
+    """
+    parser_classes = [JSONParser]
+
+    def post(self, request):
+        if not _reset_password_configured():
+            return Response(
+                {'error': 'El reinicio de chat está deshabilitado.'},
+                status=403,
+            )
+
+        password = str(request.data.get('password') or '')
+        if not _reset_password_ok(password):
+            return Response({'error': 'Contraseña incorrecta.'}, status=403)
+
+        tenant_id = self.get_tenant_id()
+        delete_all = _truthy(request.data.get('all', False))
+
+        if delete_all:
+            deleted = reset_tenant(tenant_id)
+            logger.info(
+                "Reset de tenant por API: tenant=%s borrados=%s",
+                tenant_id, deleted,
+            )
+            return Response({
+                'reset':    True,
+                'scope':    'tenant',
+                'deleted':  deleted,
+            })
+
+        contact_phone = str(request.data.get('contact_phone', '')).strip()
+        if not contact_phone:
+            return Response(
+                {'error': 'contact_phone requerido (o usa "all": true).'},
+                status=400,
+            )
+
+        session_id = f"{tenant_id}_{contact_phone}"
+        deleted = reset_session(tenant_id, session_id)
+        logger.info(
+            "Reset de sesión por API: sesión=%s borrados=%s",
+            session_id, deleted,
+        )
+        return Response({
+            'reset':      True,
+            'scope':      'session',
+            'session_id': session_id,
+            'deleted':    deleted,
+        })
 
 
 # ── Audio genérico (testing) ──────────────────────────────────────────────────
