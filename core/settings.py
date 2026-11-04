@@ -122,6 +122,9 @@ if DATABASE_URL:
             'PORT': str(url.port or 5432),
             'OPTIONS': {
                 'sslmode': config('POSTGRES_SSLMODE', default='require'),
+                'connect_timeout': config(
+                    'POSTGRES_CONNECT_TIMEOUT', default=5, cast=int
+                ),
             },
             'CONN_MAX_AGE': config('DB_CONN_MAX_AGE', default=60, cast=int),
         }
@@ -132,6 +135,9 @@ else:
     db_options = {}
     if postgres_sslmode:
         db_options['sslmode'] = postgres_sslmode
+    db_options['connect_timeout'] = config(
+        'POSTGRES_CONNECT_TIMEOUT', default=5, cast=int
+    )
 
     DATABASES = {
         'default': {
@@ -150,6 +156,17 @@ else:
 # ── MongoDB — PyMongo directo, sin ORM ──────────────────────────
 MONGO_URI     = config('MONGO_URI', default='')
 MONGO_DB_NAME = config('MONGO_DB_NAME', default='backup_secretary')
+# Si Mongo/Atlas no responde, fallar rápido en vez de dejar la app colgada.
+MONGO_SERVER_SELECTION_TIMEOUT_MS = config(
+    'MONGO_SERVER_SELECTION_TIMEOUT_MS', default=5000, cast=int
+)
+MONGO_CONNECT_TIMEOUT_MS = config(
+    'MONGO_CONNECT_TIMEOUT_MS', default=5000, cast=int
+)
+MONGO_SOCKET_TIMEOUT_MS = config(
+    'MONGO_SOCKET_TIMEOUT_MS', default=20000, cast=int
+)
+MONGO_MAX_POOL_SIZE = config('MONGO_MAX_POOL_SIZE', default=20, cast=int)
 
 
 # ── Groq API ────────────────────────────────────────────────────

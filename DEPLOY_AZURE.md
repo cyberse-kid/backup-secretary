@@ -40,7 +40,7 @@ Application settings**, revisa/agrega:
 | `CSRF_TRUSTED_ORIGINS` | `https://backup-secretary-api-hwcybuc8grhjcjar.chilecentral-01.azurewebsites.net` (opcional; el código ya acepta `https://*.azurewebsites.net`) |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT` | Datos de Azure Database for PostgreSQL (o usa `DATABASE_URL`) |
 | `POSTGRES_SSLMODE` | `require` |
-| `MONGO_URI`, `MONGO_DB_NAME` | Azure Cosmos DB for MongoDB |
+| `MONGO_URI`, `MONGO_DB_NAME` | MongoDB Atlas (cadena `mongodb+srv://...`) |
 | `GROQ_API_KEY`, `GROQ_MODEL` | API de Groq |
 | `CHAT_RESET_PASSWORD` | Contraseña para reiniciar chats desde WhatsApp (`#reset <clave>`) o por API. Si se omite, el reinicio queda deshabilitado |
 | `CHAT_CONTROL_PASSWORD` | Opcional. Contraseña para pausar/reactivar el bot por contacto (`#stop`, `#start`, `#status`). Si se omite, se usa `CHAT_RESET_PASSWORD` |
@@ -86,11 +86,31 @@ https://backup-secretary-api-hwcybuc8grhjcjar.chilecentral-01.azurewebsites.net/
 
 Importante: la URL lleva **barra final** (`/admin/`).
 
+## Chequeo rápido de salud
+
+```text
+https://backup-secretary-api-hwcybuc8grhjcjar.chilecentral-01.azurewebsites.net/api/health/
+```
+
+Responde `200` si PostgreSQL y MongoDB están OK. Si responde `503`, mira cuál
+falla:
+
+```json
+{
+  "status": "error",
+  "postgres": "ok",
+  "mongo": "error",
+  "mongo_error": "ServerSelectionTimeoutError"
+}
+```
+
 ## Si sigue sin entrar
 
 | Síntoma | Causa probable | Solución |
 |---|---|---|
 | 503 / Application Error | La app no arranca | Revisa **Log stream**. Casi siempre falta `SECRET_KEY` o la base de datos no responde |
+| 500 en la app y luego timeouts | Azure no puede llegar a MongoDB Atlas | En Atlas: **Network Access → Add IP Address** y agrega las IPs de salida del App Service (ver abajo) |
+| `/api/health/` dice `mongo: error` | Atlas bloquea la IP de Azure, o `MONGO_URI` falta | Revisa `MONGO_URI`, `MONGO_DB_NAME` y la lista de IPs de Atlas |
 | `DisallowedHost` | `ALLOWED_HOSTS` mal configurado | Bórralo en Azure para usar el valor por defecto, o pon el host exacto |
 | `CSRF verification failed` | Origen no confiable | Borra `CSRF_TRUSTED_ORIGINS` en Azure (el código ya agrega `https://*.azurewebsites.net`) |
 | El login vuelve al formulario en bucle | Cookies `Secure` y Azure no envía `X-Forwarded-Proto` | Agrega `SESSION_COOKIE_SECURE=False` y `CSRF_COOKIE_SECURE=False` temporalmente |
@@ -98,3 +118,24 @@ Importante: la URL lleva **barra final** (`/admin/`).
 | `could not connect to server` | Firewall de PostgreSQL | En el servidor PostgreSQL: **Networking → Allow public access from any Azure service** (o agrega la IP de salida del App Service) |
 | Admin sin estilos | No corrió `collectstatic` | Revisa el startup command y el log de `collectstatic` |
 | Entra al admin pero no hay superusuario | No se configuraron `DJANGO_SUPERUSER_*` | Agrégalas y reinicia, o créalo por SSH: `python manage.py createsuperuser` |
+
+## MongoDB Atlas: permitir la IP de Azure
+
+Si `/api/health/` dice `mongo: error` con `ServerSelectionTimeoutError`, casi
+siempre Atlas está bloqueando la IP de salida del App Service.
+
+1. En Azure Portal, entra al App Service → **Networking** → **Outbound traffic**
+   (o **Properties → Outbound IP addresses**). Copia **todas** las IPs, incluidas
+   las "Additional Outbound IP addresses".
+2. En https://cloud.mongodb.com entra al proyecto → **Network Access**.
+3. **Add IP Address** y agrega cada IP de Azure como `/32`.
+4. Guarda y espera 1-2 minutos.
+5. Reinicia el App Service y prueba de nuevo `/api/health/`.
+
+Para una prueba rápida (no recomendado para producción) puedes agregar
+`0.0.0.0/0` en Atlas, confirmar que funciona y después reemplazarlo por las IPs
+específicas de Azure.
+
+Si el clúster de Atlas está en la capa gratuita, revisa también que no esté
+pausado por inactividad y que no haya superado el límite de conexiones o
+almacenamiento.
