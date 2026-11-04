@@ -69,6 +69,7 @@ Mensaje ignorado (eco o duplicado):
 | `WHATSAPP_SELF_MESSAGE_WINDOW_SECONDS` | `180` | Ventana para detectar el auto-eco |
 | `WHATSAPP_DUPLICATE_WINDOW_SECONDS` | `30` | Ventana para mensajes repetidos del cliente |
 | `WHATSAPP_DEDUPE_BUCKET_SECONDS` | `10` | Bloque del ID determinista concurrente |
+| `WHATSAPP_CONVERSATION_RESET_HOURS` | `12` | Si el cliente vuelve después de estas horas, se ignora el historial anterior |
 | `WHATSAPP_RESPONSE_DELAY_SECONDS` | `0` | Pausa artificial antes de responder (no recomendada) |
 
 ## Sobre agregar latencia

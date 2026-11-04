@@ -172,6 +172,11 @@ WHATSAPP_DUPLICATE_WINDOW_SECONDS = config(
 WHATSAPP_DEDUPE_BUCKET_SECONDS = config(
     'WHATSAPP_DEDUPE_BUCKET_SECONDS', default=10, cast=int
 )
+# Si el cliente vuelve después de estas horas, se considera una conversación
+# nueva y no se usa el historial anterior como contexto.
+WHATSAPP_CONVERSATION_RESET_HOURS = config(
+    'WHATSAPP_CONVERSATION_RESET_HOURS', default=12, cast=int
+)
 # Pausa opcional antes de responder (segundos). 0 = sin pausa.
 WHATSAPP_RESPONSE_DELAY_SECONDS = config(
     'WHATSAPP_RESPONSE_DELAY_SECONDS', default=0.0, cast=float
