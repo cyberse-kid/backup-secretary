@@ -66,6 +66,17 @@ También funciona con `/reset`, `!reset` o `reiniciar chat`:
 reiniciar chat TU_CONTRASEÑA
 ```
 
+Para reiniciar el chat de un cliente específico desde tu propio teléfono, agrega
+su número antes de la contraseña:
+
+```text
+#reset +56912345678 TU_CONTRASEÑA
+```
+
+Así no tienes que enviar el comando desde el teléfono del cliente. El backend
+busca todas las sesiones de ese número (con o sin `+`, con o sin espacios) y las
+borra.
+
 El comando se intercepta **antes** de las guardas anti-eco/anti-duplicados, no se
 guarda en MongoDB y no consume Groq. La respuesta viene con `reset: true`:
 
@@ -81,9 +92,11 @@ guarda en MongoDB y no consume Groq. La respuesta viene con `reset: true`:
 }
 ```
 
-> El tester debe enviar el comando **desde el teléfono del cliente**, porque la
-> app solo reenvía los mensajes entrantes. El mensaje de confirmación lo escribe
-> la app; luego el backend lo descarta como eco.
+> Si usas `#reset TU_CONTRASEÑA` sin número, el tester debe enviarlo **desde el
+> teléfono del cliente**, porque la app solo reenvía los mensajes entrantes. Si
+> usas `#reset +569XXXXXXXX TU_CONTRASEÑA`, puedes enviarlo desde tu propio
+> teléfono y se reinicia el chat de ese cliente. El mensaje de confirmación lo
+> escribe la app; luego el backend lo descarta como eco.
 
 ### 2. Por API
 
@@ -120,6 +133,46 @@ Respuesta:
 
 Errores: `403` si la contraseña es incorrecta o el reinicio está deshabilitado;
 `400` si falta `contact_phone` y no se envió `all: true`.
+
+## Mostrar todos los comandos (`#admin`)
+
+```text
+#admin TU_CONTRASEÑA
+```
+
+Devuelve la lista de comandos disponibles y el estado actual:
+
+```text
+*Comandos del bot*
+
+*#admin CLAVE*
+Muestra esta ayuda.
+
+*#reset CLAVE*
+Reinicia el chat actual.
+
+*#reset +569XXXXXXXX CLAVE*
+Reinicia el chat de ese cliente.
+
+*#stop +569XXXXXXXX CLAVE*
+Pausa el bot para ese cliente (respondes tú).
+
+*#start +569XXXXXXXX CLAVE*
+Reactiva el bot para ese cliente.
+
+*#status CLAVE*
+Muestra los chats pausados.
+
+*Estado actual*
+Reinicio: activado
+Control: activado
+Chats pausados: 2
+
+También sirven #help, #comandos y #ayuda.
+```
+
+Usa la misma contraseña que `#stop` (`CHAT_CONTROL_PASSWORD` o, si no existe,
+`CHAT_RESET_PASSWORD`). Si ambas están vacías, los comandos quedan deshabilitados.
 
 ## Pausar / reactivar el bot para un contacto
 

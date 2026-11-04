@@ -55,6 +55,23 @@ def reset_tenant(tenant_id: str) -> int:
     return result.deleted_count
 
 
+def list_session_ids(tenant_id: str) -> list:
+    """Devuelve los session_id que tienen historial para un tenant."""
+    return list(col(COLLECTION).distinct('session_id', {'tenant_id': tenant_id}))
+
+
+def reset_sessions(tenant_id: str, session_ids) -> int:
+    """Borra varias conversaciones del tenant. Devuelve cuántos docs borró."""
+    session_ids = list(session_ids)
+    if not session_ids:
+        return 0
+    result = col(COLLECTION).delete_many({
+        'tenant_id':  tenant_id,
+        'session_id': {'$in': session_ids},
+    })
+    return result.deleted_count
+
+
 PAUSE_COLLECTION = 'chat_pauses'
 
 

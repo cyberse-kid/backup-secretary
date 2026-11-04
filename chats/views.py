@@ -28,6 +28,8 @@ from .repository import (
     find_recent_bot_response,
     reset_session,
     reset_tenant,
+    list_session_ids,
+    reset_sessions,
     pause_contact,
     resume_contact,
     is_contact_paused,
@@ -110,14 +112,13 @@ _RESET_COMMAND_RE = re.compile(
 
 def _parse_reset_command(message: str):
     """
-    Devuelve la contraseña si el mensaje es un comando de reinicio.
+    Devuelve los argumentos del comando si el mensaje es un reinicio.
     Devuelve None si es un mensaje normal.
 
     Formatos aceptados:
-      #reset <contraseña>
-      /reset <contraseña>
-      !reset <contraseña>
-      reiniciar chat <contraseña>
+      #reset <contraseña>                  (chat actual)
+      #reset <teléfono> <contraseña>       (chat de ese cliente)
+      /reset, !reset, .reset, reiniciar chat
     """
     match = _RESET_COMMAND_RE.match(message or '')
     if not match:
@@ -173,6 +174,10 @@ _CONTROL_COMMANDS = {
     'status':  'status',
     'pausados': 'status',
     'estado':  'status',
+    'admin':   'admin',
+    'help':    'admin',
+    'comandos': 'admin',
+    'ayuda':   'admin',
 }
 
 _CONTROL_COMMAND_RE = re.compile(
@@ -248,6 +253,61 @@ def _split_phone_and_password(args: str):
         return parts[0].strip().strip('"\''), ''
     phone_part, password = parts
     return phone_part.strip().strip('"\''), password.strip()
+
+
+def _split_optional_phone_and_password(args: str):
+    """
+    Para #reset:
+      '<clave>'              -> reinicia el chat actual
+      '<teléfono> <clave>'   -> reinicia el chat de ese teléfono
+    Devuelve (phone_key, display_phone, password, targeted).
+    """
+    args = (args or '').strip()
+    if not args:
+        return '', '', '', False
+    parts = args.rsplit(None, 1)
+    if len(parts) == 2:
+        phone_part, password = parts
+        phone = _phone_key(phone_part)
+        if len(phone) >= 9:
+            return phone, _display_phone(phone_part), password.strip(), True
+    return '', '', args, False
+
+
+def _reset_sessions_for_phone(tenant_id: str, phone: str) -> int:
+    """Borra el historial de todas las sesiones que correspondan a ese teléfono."""
+    sessions = [
+        session_id
+        for session_id in list_session_ids(tenant_id)
+        if _phone_key(str(session_id).rsplit('_', 1)[-1]) == phone
+    ]
+    return reset_sessions(tenant_id, sessions)
+
+
+def _admin_help_text(tenant_id: str) -> str:
+    paused_count = len(list_paused_contacts(tenant_id))
+    reset_state = 'activado' if _reset_password_configured() else 'desactivado'
+    control_state = 'activado' if _control_password() else 'desactivado'
+    return (
+        '*Comandos del bot*\n\n'
+        '*#admin CLAVE*\n'
+        'Muestra esta ayuda.\n\n'
+        '*#reset CLAVE*\n'
+        'Reinicia el chat actual.\n\n'
+        '*#reset +569XXXXXXXX CLAVE*\n'
+        'Reinicia el chat de ese cliente.\n\n'
+        '*#stop +569XXXXXXXX CLAVE*\n'
+        'Pausa el bot para ese cliente (respondes tú).\n\n'
+        '*#start +569XXXXXXXX CLAVE*\n'
+        'Reactiva el bot para ese cliente.\n\n'
+        '*#status CLAVE*\n'
+        'Muestra los chats pausados.\n\n'
+        '*Estado actual*\n'
+        f'Reinicio: {reset_state}\n'
+        f'Control: {control_state}\n'
+        f'Chats pausados: {paused_count}\n\n'
+        'También sirven #help, #comandos y #ayuda.'
+    )
 
 
 def _control_payload(reply: str, action: str, paused: bool) -> dict:
@@ -359,18 +419,43 @@ class WhatsAppMessageView(TenantMixin, APIView):
             # ── 0) Reinicio manual del chat (solo testing, con contraseña).
             # Va antes de las guardas anti-eco/duplicados y NO se guarda en
             # Mongo, para que la contraseña no quede persistida.
-            reset_password = _parse_reset_command(message)
-            if reset_password is not None:
+            reset_args = _parse_reset_command(message)
+            if reset_args is not None:
                 if not _reset_password_configured():
                     return Response(_reset_payload(
                         'El reinicio de chat está deshabilitado.', 0, session_id,
                         reset=False,
                     ))
+
+                target_phone, target_display, reset_password, targeted = (
+                    _split_optional_phone_and_password(reset_args)
+                )
                 if not _reset_password_ok(reset_password):
                     return Response(_reset_payload(
                         'No pude reiniciar el chat: contraseña incorrecta.',
                         0, session_id, reset=False,
                     ))
+
+                if targeted:
+                    deleted = _reset_sessions_for_phone(tenant_id, target_phone)
+                    logger.info(
+                        "Chat reiniciado por comando: teléfono=%s borrados=%s",
+                        target_display, deleted,
+                    )
+                    if deleted:
+                        reply = (
+                            f'Listo, reinicié el chat de {target_display}. '
+                            f'Borré {deleted} mensajes.'
+                        )
+                    else:
+                        reply = (
+                            f'No encontré historial para {target_display}; '
+                            'ese chat ya está limpio.'
+                        )
+                    return Response(_reset_payload(
+                        reply, deleted, f'{tenant_id}_{target_display}',
+                    ))
+
                 deleted = reset_session(tenant_id, session_id)
                 logger.info(
                     "Chat reiniciado por comando: sesión=%s borrados=%s",
@@ -392,6 +477,16 @@ class WhatsAppMessageView(TenantMixin, APIView):
                     return Response(_control_payload(
                         'El control del bot está deshabilitado.',
                         action, False,
+                    ))
+
+                if action == 'admin':
+                    if not _control_password_ok(args):
+                        return Response(_control_payload(
+                            'No pude mostrar la ayuda: contraseña incorrecta.',
+                            action, False,
+                        ))
+                    return Response(_control_payload(
+                        _admin_help_text(tenant_id), action, False,
                     ))
 
                 if action == 'status':
