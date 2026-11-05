@@ -12,7 +12,7 @@ import urllib.parse
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Quick-start development settings - unsuitable for production
-SECRET_KEY = config('SECRET_KEY')
+SECRET_KEY = config('SECRET_KEY', default='django-insecure-build-time-key-placeholder')
 DEBUG = config('DEBUG', default=False, cast=bool)
 
 # Host público de Azure App Service. Se mantiene como valor por defecto para que
