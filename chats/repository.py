@@ -2,6 +2,7 @@
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 import hashlib
+import re
 import uuid
 from core.mongo import col
 
@@ -135,6 +136,63 @@ def list_paused_contacts(tenant_id: str) -> list:
         .sort('paused_at', -1)
     )
     return list(cursor)
+
+
+def _contact_key(value: str) -> str:
+    """
+    Misma clave de contacto que usa views: teléfono normalizado a dígitos
+    (chilenos: últimos 9) o, si no trae dígitos, el texto normalizado.
+    """
+    digits = re.sub(r'\D', '', value or '')
+    if digits.startswith('56') and len(digits) > 9:
+        digits = digits[-9:]
+    return digits or _normalize_text(value or '')
+
+
+def list_tenant_contacts(tenant_id: str, limit: int = 200) -> list:
+    """
+    Contactos del tenant: agrupa las conversaciones por session_id (una clave
+    por contacto) y devuelve el registro más reciente de cada uno, con la
+    cantidad de mensajes, si despidió lead y si el bot está pausado.
+    """
+    pipeline = [
+        {'$match': {'tenant_id': tenant_id}},
+        {'$sort': {'created_at': -1}},
+        {'$group': {
+            '_id':           '$session_id',
+            'sender_phone':  {'$first': '$sender_phone'},
+            'sender_name':   {'$first': '$sender_name'},
+            'last_message':  {'$first': '$text_content'},
+            'is_lead':       {'$max':   '$is_lead'},
+            'message_count': {'$sum':   1},
+            'last_activity': {'$first': '$created_at'},
+        }},
+        {'$sort': {'last_activity': -1}},
+        {'$limit': limit},
+    ]
+
+    paused_keys = set()
+    for doc in list_paused_contacts(tenant_id):
+        for field in ('phone', 'linked_phone'):
+            key = doc.get(field)
+            if key:
+                paused_keys.add(key)
+
+    contacts = []
+    for doc in col(COLLECTION).aggregate(pipeline, allowDiskUse=True):
+        key = _contact_key(str(doc.get('sender_phone') or doc.get('sender_name') or ''))
+        contact = {
+            'session_id':    str(doc.get('_id', '')),
+            'sender_phone':  doc.get('sender_phone', ''),
+            'sender_name':   doc.get('sender_name', ''),
+            'last_message':  doc.get('last_message', ''),
+            'is_lead':       bool(doc.get('is_lead')),
+            'message_count': doc.get('message_count', 0),
+            'last_activity': doc.get('last_activity'),
+            'paused':        bool(key) and key in paused_keys,
+        }
+        contacts.append(contact)
+    return contacts
 
 
 ECHO_COLLECTION = 'bot_outgoing_echoes'

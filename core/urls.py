@@ -15,6 +15,9 @@ from chats.views import (
     ResetChatView,
     HealthView,
     RegisterDeviceView,
+    ContactListView,
+    ContactPauseView,
+    ContactResumeView,
 )
 
 urlpatterns = [
@@ -40,6 +43,11 @@ urlpatterns = [
     path('api/leads/',                             LeadListView.as_view()),
     path('api/leads/<str:interaction_id>/',        LeadDetailView.as_view()),
     path('api/leads/<str:interaction_id>/status/', LeadStatusView.as_view()),
+
+    # Contactos — pausar/reactivar el bot por contacto
+    path('api/contacts/',          ContactListView.as_view()),
+    path('api/contacts/pause/',    ContactPauseView.as_view()),
+    path('api/contacts/resume/',   ContactResumeView.as_view()),
 
     # Webhook genérico y audio (testing)
     path('api/webhook/chat/',    ChatWebhookView.as_view()),

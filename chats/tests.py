@@ -8,6 +8,7 @@ from chats import groq_service, views
 from chats.repository import (
     create_interaction,
     is_recent_outgoing,
+    list_tenant_contacts,
     remember_outgoing,
     resume_contact,
     update_bot_response,
@@ -283,3 +284,160 @@ class OutgoingEchoRepositoryTests(SimpleTestCase):
             self.assertFalse(is_recent_outgoing(
                 'default', 'Aún así respondes', 180
             ))
+
+
+class TenantContactsRepositoryTests(SimpleTestCase):
+    def test_contacts_list_marks_paused_contacts(self):
+        aggregated = [{
+            '_id': 'default_+56984008465',
+            'sender_phone': '+56984008465',
+            'sender_name': 'Nicolás',
+            'last_message': 'hola',
+            'is_lead': True,
+            'message_count': 3,
+            'last_activity': 'never-formatted-here',
+        }]
+        collection = SimpleNamespace(
+            aggregate=lambda pipeline, allowDiskUse=False: iter(aggregated)
+        )
+        with patch('chats.repository.col', return_value=collection), \
+                patch(
+                    'chats.repository.list_paused_contacts',
+                    return_value=[{
+                        'phone': '159132850077835',
+                        'linked_phone': '984008465',
+                    }],
+                ):
+            contacts = list_tenant_contacts('default')
+
+        self.assertEqual(contacts[0]['session_id'], 'default_+56984008465')
+        self.assertTrue(contacts[0]['paused'])
+        self.assertEqual(contacts[0]['message_count'], 3)
+        self.assertTrue(contacts[0]['is_lead'])
+
+    def test_contacts_list_marks_active_contacts(self):
+        aggregated = [{
+            '_id': 'default_+56911111111',
+            'sender_phone': '+56911111111',
+            'sender_name': 'Ana',
+            'last_message': 'hola',
+            'is_lead': False,
+            'message_count': 1,
+            'last_activity': None,
+        }]
+        collection = SimpleNamespace(
+            aggregate=lambda pipeline, allowDiskUse=False: iter(aggregated)
+        )
+        with patch('chats.repository.col', return_value=collection), \
+                patch(
+                    'chats.repository.list_paused_contacts',
+                    return_value=[],
+                ):
+            contacts = list_tenant_contacts('default')
+
+        self.assertFalse(contacts[0]['paused'])
+
+
+class ContactApiTests(SimpleTestCase):
+    """Endpoints REST de contactos usados por la app Android."""
+
+    def _request(self, factory_method, path, payload):
+        factory = APIRequestFactory()
+        if factory_method == 'get':
+            request = factory.get(path)
+        else:
+            request = factory.post(path, payload, format='json')
+        force_authenticate(
+            request,
+            user=SimpleNamespace(is_authenticated=True),
+            token=SimpleNamespace(payload={'tenant_id': 'default'}),
+        )
+        return request
+
+    def test_contact_list_serializes_last_activity(self):
+        response_data = [{
+            'session_id': 'default_+56984008465',
+            'sender_phone': '+56984008465',
+            'sender_name': 'Nicolás',
+            'last_activity': SimpleNamespace(isoformat=lambda: '2026-11-06T14:00:00+00:00'),
+        }]
+        with patch.object(
+            views, 'list_tenant_contacts', return_value=response_data
+        ):
+            request = self._request('get', '/api/contacts/', {})
+            response = views.ContactListView.as_view()(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.data['results'][0]['last_activity'],
+            '2026-11-06T14:00:00+00:00',
+        )
+
+    def test_pause_endpoint_pauses_contact_keys(self):
+        paused = []
+        payload = {
+            'contact_phone': '+56984008465',
+            'contact_name': 'Nicolás',
+        }
+        with patch.object(
+            views,
+            'pause_contact',
+            side_effect=lambda tenant, phone, display, **kwargs: paused.append(phone),
+        ):
+            request = self._request('post', '/api/contacts/pause/', payload)
+            response = views.ContactPauseView.as_view()(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data['paused'])
+        self.assertEqual(paused, ['984008465'])
+
+    def test_pause_endpoint_pauses_chats_identified_by_name(self):
+        paused = []
+        payload = {
+            'contact_phone': 'Yo 🤫',
+            'contact_name': 'Yo 🤫',
+        }
+        with patch.object(
+            views,
+            'pause_contact',
+            side_effect=lambda tenant, phone, display, **kwargs: paused.append(phone),
+        ):
+            request = self._request('post', '/api/contacts/pause/', payload)
+            response = views.ContactPauseView.as_view()(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(paused, ['yo 🤫'])
+
+    def test_pause_endpoint_requires_a_reference(self):
+        with patch.object(views, 'pause_contact') as pause_contact:
+            request = self._request('post', '/api/contacts/pause/', {})
+            response = views.ContactPauseView.as_view()(request)
+
+        self.assertEqual(response.status_code, 400)
+        pause_contact.assert_not_called()
+
+    def test_resume_endpoint_resumes_contact_keys(self):
+        resumed = []
+        payload = {
+            'contact_phone': '+56984008465',
+            'contact_name': 'Nicolás',
+        }
+        with patch.object(
+            views,
+            'resume_contact',
+            side_effect=lambda tenant, phone: resumed.append(phone),
+        ):
+            request = self._request('post', '/api/contacts/resume/', payload)
+            response = views.ContactResumeView.as_view()(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.data['paused'])
+        self.assertEqual(resumed, ['984008465'])
+
+    def test_resume_endpoint_requires_a_reference(self):
+        with patch.object(views, 'resume_contact') as resume_contact:
+            request = self._request('post', '/api/contacts/resume/', {})
+            response = views.ContactResumeView.as_view()(request)
+
+        self.assertEqual(response.status_code, 400)
+        resume_contact.assert_not_called()
