@@ -6,7 +6,7 @@ Endpoint: `POST /api/whatsapp/message/` (requiere JWT con `tenant_id`).
 
 | Campo | Obligatorio | Descripción |
 |---|---|---|
-| `contact_phone` | Sí | Teléfono del cliente de WhatsApp |
+| `contact_phone` | Sí | Teléfono real del cliente de WhatsApp (idealmente el JID sin `@s.whatsapp.net`). Si la app no lo consigue, puede mandar el nombre visible: el backend lo usa como identificador de la conversación. |
 | `message` | Sí | Texto recibido |
 | `contact_name` | No | Nombre del contacto |
 | `message_type` | No | `text` por defecto |
@@ -196,6 +196,10 @@ MongoDB.
 
 La contraseña va al final. El teléfono puede ir con `+`, sin `+` o con espacios.
 
+> **Importante:** si `contact_phone` llega como nombre (porque la app no pudo
+> obtener el JID), el backend pausa además la conversación desde la que se envió
+> el comando. Así `#stop` funciona incluso en ese caso, y `#start` la reactiva.
+
 Respuesta:
 
 ```json
@@ -260,6 +264,11 @@ Chats pausados:
 2. **Auto-eco**: si el texto recibido es idéntico a la última respuesta del bot
    (en la misma sesión o en cualquier sesión reciente del tenant), se ignora.
    Esto rompe el bucle aunque la app no mande `from_me`.
+   Las respuestas de comandos (`#admin`, `#reset`, `#stop`, `#start`) no se
+   guardan como interacciones, así que también se registran en
+   `bot_outgoing_echoes` para reconocer su eco. La app debe ignorar además las
+   notificaciones propias (título `Tú` / `You`) y enviar `from_me: true` cuando
+   corresponda.
 3. **`message_id`**: si llega dos veces el mismo ID de WhatsApp, solo se procesa
    la primera vez.
 4. **Duplicado por texto + ventana de tiempo**: dos llamadas con el mismo mensaje

@@ -29,4 +29,10 @@ class Command(BaseCommand):
         p.create_index([('tenant_id', ASCENDING), ('phone', ASCENDING)],
                        name='tenant_phone', unique=True)
 
+        # Respuestas enviadas (incluidos comandos) para detectar su eco.
+        # El TTL las borra solas: solo interesan durante la ventana anti-eco.
+        e = col('bot_outgoing_echoes')
+        e.create_index([('created_at', ASCENDING)],
+                       name='echo_ttl', expireAfterSeconds=3600)
+
         self.stdout.write(self.style.SUCCESS('Índices creados correctamente'))

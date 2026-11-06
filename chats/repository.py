@@ -1,6 +1,7 @@
 # chats/repository.py
 from datetime import datetime, timezone, timedelta
 from typing import Optional
+import hashlib
 import uuid
 from core.mongo import col
 
@@ -118,6 +119,52 @@ def list_paused_contacts(tenant_id: str) -> list:
         .sort('paused_at', -1)
     )
     return list(cursor)
+
+
+ECHO_COLLECTION = 'bot_outgoing_echoes'
+
+
+def _normalize_text(text: str) -> str:
+    return ' '.join((text or '').split()).strip().casefold()
+
+
+def _echo_key(tenant_id: str, text: str) -> str:
+    seed = f'{tenant_id}|{_normalize_text(text)}'
+    return hashlib.sha256(seed.encode('utf-8')).hexdigest()
+
+
+def remember_outgoing(tenant_id: str, session_id: str, text: str) -> None:
+    """
+    Recuerda una respuesta que envió el bot (incluidos los comandos, que no se
+    guardan como interacciones) para poder reconocer su eco cuando la app la
+    reenvía como si fuera un mensaje entrante.
+    """
+    if not _normalize_text(text):
+        return
+    key = _echo_key(tenant_id, text)
+    col(ECHO_COLLECTION).update_one(
+        {'_id': key},
+        {'$set': {
+            'tenant_id':  tenant_id,
+            'session_id': session_id,
+            'text':       _normalize_text(text),
+            'created_at': _now(),
+        }},
+        upsert=True,
+    )
+
+
+def is_recent_outgoing(tenant_id: str, text: str,
+                       window_seconds: int) -> bool:
+    """True si ese texto lo envió el bot hace menos de `window_seconds`."""
+    if not _normalize_text(text):
+        return False
+    since = _now() - timedelta(seconds=window_seconds)
+    return col(ECHO_COLLECTION).find_one({
+        '_id':        _echo_key(tenant_id, text),
+        'tenant_id':  tenant_id,
+        'created_at': {'$gte': since},
+    }) is not None
 
 
 def find_by_message_id(tenant_id: str, message_id: str) -> Optional[dict]:

@@ -2,9 +2,15 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
+from rest_framework.test import APIRequestFactory, force_authenticate
 
-from chats import groq_service
-from chats.repository import create_interaction, update_bot_response
+from chats import groq_service, views
+from chats.repository import (
+    create_interaction,
+    is_recent_outgoing,
+    remember_outgoing,
+    update_bot_response,
+)
 
 
 class GroqMessageBuilderTests(SimpleTestCase):
@@ -87,3 +93,138 @@ class InteractionRepositoryTests(SimpleTestCase):
         self.assertTrue(update['$set']['is_lead'])
         self.assertTrue(update['$set']['wants_call'])
         self.assertTrue(update['$set']['interview_complete'])
+
+
+class ContactPauseKeyTests(SimpleTestCase):
+    """La app puede mandar el nombre en contact_phone; la pausa debe seguir."""
+
+    def test_contact_key_normalizes_phone(self):
+        self.assertEqual(views._contact_key('+56 9 8400 8465'), '984008465')
+
+    def test_contact_key_falls_back_to_name(self):
+        self.assertEqual(views._contact_key('Yo 🤫'), 'yo 🤫')
+
+    def test_pause_from_chat_pauses_received_name(self):
+        paused = []
+        with patch.object(
+            views, 'pause_contact',
+            side_effect=lambda tenant, phone, display: paused.append(phone),
+        ):
+            views._pause_current_contact(
+                'default', 'Yo 🤫', 'Yo 🤫', '984008465'
+            )
+
+        self.assertEqual(paused, ['yo 🤫'])
+
+    def test_pause_does_not_touch_chat_when_real_phone_is_sent(self):
+        paused = []
+        with patch.object(
+            views, 'pause_contact',
+            side_effect=lambda tenant, phone, display: paused.append(phone),
+        ):
+            views._pause_current_contact(
+                'default', '+56911111111', 'Ana', '984008465'
+            )
+
+        self.assertEqual(paused, [])
+
+    def test_is_contact_paused_checks_name_keys(self):
+        with patch.object(
+            views, 'is_contact_paused',
+            side_effect=lambda tenant, key: key == 'yo 🤫',
+        ):
+            self.assertTrue(
+                views._is_contact_paused('default', 'Yo 🤫', 'Yo 🤫')
+            )
+
+    def test_is_contact_paused_checks_real_phone(self):
+        with patch.object(
+            views, 'is_contact_paused',
+            side_effect=lambda tenant, key: key == '984008465',
+        ):
+            self.assertTrue(
+                views._is_contact_paused('default', '+56984008465', 'Nicolás')
+            )
+
+
+class WhatsAppControlCommandTests(SimpleTestCase):
+    """Flujo real del webhook cuando la app manda el nombre en contact_phone."""
+
+    def _post(self, message, contact_phone='Yo 🤫'):
+        factory = APIRequestFactory()
+        request = factory.post(
+            '/api/whatsapp/message/',
+            {
+                'contact_phone': contact_phone,
+                'contact_name':  'Yo 🤫',
+                'message':       message,
+            },
+            format='json',
+        )
+        force_authenticate(
+            request,
+            user=SimpleNamespace(is_authenticated=True),
+            token=SimpleNamespace(payload={'tenant_id': 'default'}),
+        )
+        return views.WhatsAppMessageView.as_view()(request)
+
+    def test_stop_pauses_number_and_current_chat(self):
+        paused = []
+        with patch.object(
+            views, 'pause_contact',
+            side_effect=lambda tenant, phone, display: paused.append(phone),
+        ), patch.object(views, '_control_password', return_value='Test1234'), \
+                patch.object(views, 'remember_outgoing'):
+            response = self._post('#stop +56984008465 Test1234')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data['paused'])
+        self.assertIn('984008465', paused)
+        self.assertIn('yo 🤫', paused)
+
+    def test_paused_chat_does_not_call_groq(self):
+        with patch.object(views, 'is_contact_paused', return_value=True), \
+                patch.object(views, 'get_response') as get_response:
+            response = self._post('Aún así respondes')
+
+        get_response.assert_not_called()
+        self.assertEqual(response.data['reply'], '')
+        self.assertTrue(response.data['paused'])
+
+    def test_echo_of_command_reply_is_ignored(self):
+        with patch.object(views, 'is_contact_paused', return_value=False), \
+                patch.object(views, 'is_recent_outgoing', return_value=True), \
+                patch.object(views, 'get_response') as get_response:
+            response = self._post('Listo, pausé el bot para +56984008465.')
+
+        get_response.assert_not_called()
+        self.assertTrue(response.data['ignored'])
+        self.assertEqual(response.data['reason'], 'own_message')
+
+
+class OutgoingEchoRepositoryTests(SimpleTestCase):
+    def test_remembered_reply_is_recognized_as_echo(self):
+        docs = {}
+
+        class FakeCollection:
+            def update_one(self, query, update, upsert=False):
+                docs[query['_id']] = dict(update['$set'])
+
+            def find_one(self, query):
+                doc = docs.get(query['_id'])
+                if doc is None:
+                    return None
+                return doc if doc['created_at'] >= query['created_at']['$gte'] else None
+
+        with patch('chats.repository.col', return_value=FakeCollection()):
+            remember_outgoing('default', 'default_Yo 🤫', 'Listo, pausé el bot')
+
+            self.assertTrue(is_recent_outgoing(
+                'default', '  Listo,   pausé el bot ', 180
+            ))
+            self.assertFalse(is_recent_outgoing(
+                'otro-tenant', 'Listo, pausé el bot', 180
+            ))
+            self.assertFalse(is_recent_outgoing(
+                'default', 'Aún así respondes', 180
+            ))
