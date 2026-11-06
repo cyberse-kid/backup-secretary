@@ -269,25 +269,27 @@ def _is_contact_paused(tenant_id: str, contact_phone: str,
 
 
 def _pause_current_contact(tenant_id: str, contact_phone: str,
-                           contact_name: str, typed_phone: str) -> None:
+                           contact_name: str, typed_phone: str,
+                           typed_display: str = '') -> None:
     """
-    Si la app no mandó un teléfono real (mandó el nombre del contacto), pausa
-    también la conversación actual: el número escrito en el comando no se puede
-    cruzar con esa sesión.
+    Pausa también la conversación desde la que se envió el comando.
+
+    La app puede identificar al contacto con un nombre o con un LID de WhatsApp
+    (`123456789012345@lid`), que no coinciden con el teléfono escrito en el
+    comando. Esa conversación se pausa igual y queda ligada al teléfono para
+    poder reactivarla con `#start <teléfono>`.
     """
-    if _phone_key(contact_phone):
-        return
-    display = contact_phone or contact_name or typed_phone
+    display = typed_display or contact_phone or contact_name or typed_phone
     for key in _contact_keys(contact_phone, contact_name):
         if key != typed_phone:
-            pause_contact(tenant_id, key, display)
+            pause_contact(
+                tenant_id, key, display, linked_phone=typed_phone
+            )
 
 
 def _resume_current_contact(tenant_id: str, contact_phone: str,
                             contact_name: str, typed_phone: str) -> None:
     """Contraparte de _pause_current_contact para #start."""
-    if _phone_key(contact_phone):
-        return
     for key in _contact_keys(contact_phone, contact_name):
         if key != typed_phone:
             resume_contact(tenant_id, key)
@@ -579,10 +581,15 @@ class WhatsAppMessageView(TenantMixin, APIView):
                         if not paused:
                             reply = 'No hay chats pausados.'
                         else:
-                            numbers = [
-                                str(doc.get('display_phone') or doc.get('phone'))
-                                for doc in paused
-                            ]
+                            numbers = []
+                            for doc in paused:
+                                label = str(
+                                    doc.get('display_phone') or doc.get('phone')
+                                )
+                                # Un mismo cliente puede tener una pausa por
+                                # teléfono y otra por LID: se muestra una vez.
+                                if label and label not in numbers:
+                                    numbers.append(label)
                             reply = 'Chats pausados:\n' + '\n'.join(numbers)
                     _remember_reply(tenant_id, session_id, reply)
                     return Response(_control_payload(reply, action, False))
@@ -605,7 +612,7 @@ class WhatsAppMessageView(TenantMixin, APIView):
                 if action == 'stop':
                     pause_contact(tenant_id, phone, display)
                     _pause_current_contact(
-                        tenant_id, contact_phone, contact_name, phone
+                        tenant_id, contact_phone, contact_name, phone, display
                     )
                     logger.info(
                         "Bot pausado para %s (tenant=%s)", display, tenant_id

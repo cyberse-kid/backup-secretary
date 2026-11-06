@@ -76,29 +76,45 @@ def reset_sessions(tenant_id: str, session_ids) -> int:
 PAUSE_COLLECTION = 'chat_pauses'
 
 
-def pause_contact(tenant_id: str, phone: str, display_phone: str = '') -> bool:
+def pause_contact(tenant_id: str, phone: str, display_phone: str = '',
+                  linked_phone: str = '') -> bool:
     """
     Pausa el bot para un contacto (el negocio responde manualmente).
+
+    `linked_phone` permite relacionar un identificador opaco (nombre o LID)
+    con el teléfono escrito en el comando, para poder reactivarlo después con
+    `#start <teléfono>`.
+
     Devuelve True si el contacto no estaba pausado antes.
     """
+    fields = {
+        'tenant_id':     tenant_id,
+        'phone':         phone,
+        'display_phone': display_phone or phone,
+        'paused_at':     _now(),
+    }
+    if linked_phone:
+        fields['linked_phone'] = linked_phone
     result = col(PAUSE_COLLECTION).update_one(
         {'tenant_id': tenant_id, 'phone': phone},
-        {'$set': {
-            'tenant_id':     tenant_id,
-            'phone':         phone,
-            'display_phone': display_phone or phone,
-            'paused_at':     _now(),
-        }},
+        {'$set': fields},
         upsert=True,
     )
     return result.upserted_id is not None
 
 
 def resume_contact(tenant_id: str, phone: str) -> bool:
-    """Reactiva el bot para un contacto. Devuelve True si estaba pausado."""
-    result = col(PAUSE_COLLECTION).delete_one({
+    """
+    Reactiva el bot para un contacto. Borra tanto la pausa guardada con ese
+    teléfono como las pausas de identificadores (LID/nombre) ligadas a él.
+    Devuelve True si había algo pausado.
+    """
+    result = col(PAUSE_COLLECTION).delete_many({
         'tenant_id': tenant_id,
-        'phone':     phone,
+        '$or': [
+            {'phone': phone},
+            {'linked_phone': phone},
+        ],
     })
     return result.deleted_count > 0
 

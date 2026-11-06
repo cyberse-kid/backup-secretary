@@ -9,6 +9,7 @@ from chats.repository import (
     create_interaction,
     is_recent_outgoing,
     remember_outgoing,
+    resume_contact,
     update_bot_response,
 )
 
@@ -108,7 +109,7 @@ class ContactPauseKeyTests(SimpleTestCase):
         paused = []
         with patch.object(
             views, 'pause_contact',
-            side_effect=lambda tenant, phone, display: paused.append(phone),
+            side_effect=lambda tenant, phone, display, **kwargs: paused.append(phone),
         ):
             views._pause_current_contact(
                 'default', 'Yo 🤫', 'Yo 🤫', '984008465'
@@ -116,17 +117,32 @@ class ContactPauseKeyTests(SimpleTestCase):
 
         self.assertEqual(paused, ['yo 🤫'])
 
-    def test_pause_does_not_touch_chat_when_real_phone_is_sent(self):
+    def test_pause_from_lid_links_it_to_the_typed_phone(self):
+        calls = []
+        with patch.object(
+            views, 'pause_contact',
+            side_effect=lambda *args, **kwargs: calls.append((args, kwargs)),
+        ):
+            views._pause_current_contact(
+                'default', '159132850077835', 'Yo 🤫',
+                '984008465', '+56984008465',
+            )
+
+        phone = calls[0][0][1]
+        self.assertEqual(phone, '159132850077835')
+        self.assertEqual(calls[0][1]['linked_phone'], '984008465')
+
+    def test_pause_also_pauses_current_chat_with_real_phone(self):
         paused = []
         with patch.object(
             views, 'pause_contact',
-            side_effect=lambda tenant, phone, display: paused.append(phone),
+            side_effect=lambda tenant, phone, display, **kwargs: paused.append(phone),
         ):
             views._pause_current_contact(
                 'default', '+56911111111', 'Ana', '984008465'
             )
 
-        self.assertEqual(paused, [])
+        self.assertEqual(paused, ['911111111'])
 
     def test_is_contact_paused_checks_name_keys(self):
         with patch.object(
@@ -172,7 +188,7 @@ class WhatsAppControlCommandTests(SimpleTestCase):
         paused = []
         with patch.object(
             views, 'pause_contact',
-            side_effect=lambda tenant, phone, display: paused.append(phone),
+            side_effect=lambda tenant, phone, display, **kwargs: paused.append(phone),
         ), patch.object(views, '_control_password', return_value='Test1234'), \
                 patch.object(views, 'remember_outgoing'):
             response = self._post('#stop +56984008465 Test1234')
@@ -181,6 +197,26 @@ class WhatsAppControlCommandTests(SimpleTestCase):
         self.assertTrue(response.data['paused'])
         self.assertIn('984008465', paused)
         self.assertIn('yo 🤫', paused)
+
+    def test_stop_from_lid_chat_pauses_the_lid(self):
+        calls = []
+        with patch.object(
+            views, 'pause_contact',
+            side_effect=lambda *args, **kwargs: calls.append((args, kwargs)),
+        ), patch.object(views, '_control_password', return_value='Test1234'), \
+                patch.object(views, 'remember_outgoing'):
+            response = self._post(
+                '#stop +56984008465 Test1234',
+                contact_phone='159132850077835',
+            )
+
+        self.assertEqual(response.status_code, 200)
+        by_phone = {args[1]: kwargs for args, kwargs in calls}
+        self.assertIn('984008465', by_phone)
+        self.assertIn('159132850077835', by_phone)
+        self.assertEqual(
+            by_phone['159132850077835']['linked_phone'], '984008465'
+        )
 
     def test_paused_chat_does_not_call_groq(self):
         with patch.object(views, 'is_contact_paused', return_value=True), \
@@ -200,6 +236,25 @@ class WhatsAppControlCommandTests(SimpleTestCase):
         get_response.assert_not_called()
         self.assertTrue(response.data['ignored'])
         self.assertEqual(response.data['reason'], 'own_message')
+
+
+class PauseRepositoryTests(SimpleTestCase):
+    def test_resume_contact_also_removes_linked_lid(self):
+        queries = []
+
+        def delete_many(query):
+            queries.append(query)
+            return SimpleNamespace(deleted_count=1)
+
+        collection = SimpleNamespace(delete_many=delete_many)
+        with patch('chats.repository.col', return_value=collection):
+            result = resume_contact('default', '984008465')
+
+        self.assertTrue(result)
+        self.assertEqual(queries[0]['$or'], [
+            {'phone': '984008465'},
+            {'linked_phone': '984008465'},
+        ])
 
 
 class OutgoingEchoRepositoryTests(SimpleTestCase):

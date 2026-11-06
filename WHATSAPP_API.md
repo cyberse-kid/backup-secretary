@@ -6,7 +6,7 @@ Endpoint: `POST /api/whatsapp/message/` (requiere JWT con `tenant_id`).
 
 | Campo | Obligatorio | Descripción |
 |---|---|---|
-| `contact_phone` | Sí | Teléfono real del cliente de WhatsApp (idealmente el JID sin `@s.whatsapp.net`). Si la app no lo consigue, puede mandar el nombre visible: el backend lo usa como identificador de la conversación. |
+| `contact_phone` | Sí | Teléfono real del cliente de WhatsApp (idealmente el JID sin `@s.whatsapp.net`). Si la app no lo consigue, puede mandar el nombre visible o el LID (`123456789012345@lid`): el backend lo usa como identificador de la conversación. |
 | `message` | Sí | Texto recibido |
 | `contact_name` | No | Nombre del contacto |
 | `message_type` | No | `text` por defecto |
@@ -196,9 +196,11 @@ MongoDB.
 
 La contraseña va al final. El teléfono puede ir con `+`, sin `+` o con espacios.
 
-> **Importante:** si `contact_phone` llega como nombre (porque la app no pudo
-> obtener el JID), el backend pausa además la conversación desde la que se envió
-> el comando. Así `#stop` funciona incluso en ese caso, y `#start` la reactiva.
+> **Importante:** el backend pausa siempre la conversación desde la que se envió
+> el comando, además del teléfono escrito. Así `#stop` funciona aunque la app
+> identifique al contacto con un nombre o con un LID (`123456789012345@lid`) en
+> vez del teléfono. Esa pausa queda ligada al teléfono, y `#start <teléfono>` la
+> reactiva junto con la del número.
 
 Respuesta:
 
