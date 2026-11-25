@@ -10,6 +10,10 @@ logger = logging.getLogger(__name__)
 # Formatos soportados nativamente por Groq Whisper
 SUPPORTED = {'.ogg', '.m4a', '.mp4', '.wav', '.mp3', '.webm', '.flac', '.mpeg', '.mpga'}
 
+# WhatsApp puede guardar notas de voz como .opus/.oga, que en realidad son
+# contenedores Ogg. Se aceptan y se envían a Groq con extensión .ogg.
+GROQ_EXTENSION_OVERRIDES = {'.opus': '.ogg', '.oga': '.ogg'}
+
 
 def _get_groq_client():
     return Groq(api_key=settings.GROQ_API_KEY)
@@ -21,11 +25,13 @@ def transcribe(audio_path: str, language: str = 'es') -> dict:
     Ultrarrápido (~0.3s), sin necesidad de PyTorch, modelos pesados ni ffmpeg local en Azure.
     """
     ext = Path(audio_path).suffix.lower()
-    if ext not in SUPPORTED:
+    if ext not in SUPPORTED and ext not in GROQ_EXTENSION_OVERRIDES:
         raise ValueError(f"Formato no soportado: {ext}")
 
     client = _get_groq_client()
     filename = os.path.basename(audio_path)
+    if ext in GROQ_EXTENSION_OVERRIDES:
+        filename = f"{Path(filename).stem}{GROQ_EXTENSION_OVERRIDES[ext]}"
 
     try:
         with open(audio_path, 'rb') as audio_file:
