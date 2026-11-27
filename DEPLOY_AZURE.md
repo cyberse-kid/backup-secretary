@@ -139,3 +139,100 @@ específicas de Azure.
 Si el clúster de Atlas está en la capa gratuita, revisa también que no esté
 pausado por inactividad y que no haya superado el límite de conexiones o
 almacenamiento.
+
+## Costos en Azure
+
+### Medicion de referencia (noviembre 2026)
+
+| Servicio | Costo del mes |
+|---|---|
+| Azure App Service | USD 14,68 |
+| Storage | USD 5,79 |
+| Virtual Network | USD 3,10 |
+| SQL Database (Azure SQL) | USD 1,75 |
+| Azure Database for PostgreSQL | USD 0,00 |
+| **Total** | **USD 25,32** |
+
+Dos hallazgos:
+
+1. **PostgreSQL cuesta USD 0.** La base relacional no es el problema: el ORM
+   solo guarda usuarios, admin y tokens de dispositivo. No conviene cambiarla
+   a SQLite.
+2. El gasto real esta en **App Service (~58 %)** y en **Storage + Virtual
+   Network + SQL Database (~42 %)**, que probablemente pertenecen a otro
+   resource group (`vm-paper-server_group`) y no al bot.
+
+### Como identificar que borrar
+
+1. Cost analysis -> **Group by: Resource** (no "Service name").
+2. Revisa la **suscripcion completa**, no un resource group filtrado.
+3. Anota cada recurso con su costo y su resource group.
+4. Repite por resource group para detectar los que no usa nadie.
+
+### Candidatos a eliminar
+
+- **SQL Database (Azure SQL)**: si no la reconoces, es de una prueba vieja.
+  No es la PostgreSQL del bot.
+- **Storage account**: revisa que contiene. Si es el disco de una VM apagada
+  o un share sin uso, se elimina.
+- **Virtual Network**: la red sola es gratis; se cobra el gateway, el NAT o los
+  private endpoints. Revisa los recursos de red del grupo.
+- **Managed disks** de VMs eliminadas: siguen cobrando si no se borran.
+- **IPs publicas** sin asociar.
+
+### Lo que NO conviene tocar
+
+- **PostgreSQL**: cuesta USD 0 y el ORM lo usa.
+- **MongoDB Atlas M0**: el plan gratuito alcanza para el volumen actual.
+
+### Decision de tier del App Service (noviembre 2026)
+
+El tier vive en el **App Service Plan**, no en la Web App. Cambiarlo afecta a
+todas las apps del plan.
+
+Regla adoptada:
+
+| Situacion | Tier | Costo |
+|---|---|---|
+| Sin clientes escribiendo / app en pausa | **F1 Free** | USD 0 |
+| Primero clientes reales (pilotos o venta) | **B1** | ~USD 14,68 |
+| Varios clientes activos | B1 o superior | — |
+
+Lo que se pierde en F1, y por que se acepta mientras no hay trafico:
+
+| Limite | Efecto | Cuando importa |
+|---|---|---|
+| 60 min de CPU al dia | Al agotarse responde 403 hasta la medianoche UTC | Sirviendo clientes |
+| Sin Always On | Se duerme a los ~20 min; arranque en frio de 20-30 s | Sirviendo clientes |
+| 1 GB de disco | Suficiente (el artefacto son ~178 KB) | Nunca |
+| Sin deployment slots | Hay que borrarlos antes de bajar de tier | Solo al migrar |
+
+Riesgo concreto con el transporte actual: la app Android hace POST al backend y
+espera respuesta. Con la app dormida, ese POST puede expirar **antes** de que
+Gunicorn arranque. Por eso, en cuanto haya clientes reales, volver a B1 el
+mismo dia.
+
+**Bajar de tier no enciende la app.** Si la Web App estaba detenida, sigue
+detenida: hay que pulsar **Start** despues del cambio.
+
+#### Diagnosticar un 403
+
+| Tiempo de respuesta | Causa | Accion |
+|---|---|---|
+| ~0,1 s, "This web app is stopped" | Web App detenida | Start en el portal |
+| 20-30 s y luego responde | Dormida por inactividad (normal en F1) | Nada |
+| ~0,1 s en bucle todo el dia | Cuota de CPU agotada | Esperar el reinicio diario (UTC) |
+
+Volver a B1: App Service Plan -> **Scale up** -> **Production** -> **B1** ->
+Apply. Es reversible en dos clics y no pierde configuracion ni codigo.
+
+### Alerta de presupuesto
+
+Cost Management -> **Budgets** -> crear un presupuesto mensual (por ejemplo
+USD 15) con alerta al 80 % y 100 %. Asi un recurso olvidado no pasa un mes
+completo cobrando.
+
+> Nota: la suscripcion es **Azure for Students**. El consumo se descuenta del
+> credito de USD 100. Cuando el credito se agota o vence el periodo, los
+> recursos pasan a cobro normal. Conviene revisar el saldo en
+> Cost Management -> **Credits**.
