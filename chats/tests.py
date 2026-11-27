@@ -5,6 +5,9 @@ from django.test import SimpleTestCase
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from chats import groq_service, views
+from chats.services import control as control_service
+from chats.views import contacts as contacts_view
+from chats.views import webhook as webhook_view
 from chats.repository import (
     create_interaction,
     is_recent_outgoing,
@@ -109,7 +112,7 @@ class ContactPauseKeyTests(SimpleTestCase):
     def test_pause_from_chat_pauses_received_name(self):
         paused = []
         with patch.object(
-            views, 'pause_contact',
+            control_service, 'pause_contact',
             side_effect=lambda tenant, phone, display, **kwargs: paused.append(phone),
         ):
             views._pause_current_contact(
@@ -121,7 +124,7 @@ class ContactPauseKeyTests(SimpleTestCase):
     def test_pause_from_lid_links_it_to_the_typed_phone(self):
         calls = []
         with patch.object(
-            views, 'pause_contact',
+            control_service, 'pause_contact',
             side_effect=lambda *args, **kwargs: calls.append((args, kwargs)),
         ):
             views._pause_current_contact(
@@ -136,7 +139,7 @@ class ContactPauseKeyTests(SimpleTestCase):
     def test_pause_also_pauses_current_chat_with_real_phone(self):
         paused = []
         with patch.object(
-            views, 'pause_contact',
+            control_service, 'pause_contact',
             side_effect=lambda tenant, phone, display, **kwargs: paused.append(phone),
         ):
             views._pause_current_contact(
@@ -147,7 +150,7 @@ class ContactPauseKeyTests(SimpleTestCase):
 
     def test_is_contact_paused_checks_name_keys(self):
         with patch.object(
-            views, 'is_contact_paused',
+            control_service, 'is_contact_paused',
             side_effect=lambda tenant, key: key == 'yo 🤫',
         ):
             self.assertTrue(
@@ -156,7 +159,7 @@ class ContactPauseKeyTests(SimpleTestCase):
 
     def test_is_contact_paused_checks_real_phone(self):
         with patch.object(
-            views, 'is_contact_paused',
+            control_service, 'is_contact_paused',
             side_effect=lambda tenant, key: key == '984008465',
         ):
             self.assertTrue(
@@ -188,10 +191,10 @@ class WhatsAppControlCommandTests(SimpleTestCase):
     def test_stop_pauses_number_and_current_chat(self):
         paused = []
         with patch.object(
-            views, 'pause_contact',
+            control_service, 'pause_contact',
             side_effect=lambda tenant, phone, display, **kwargs: paused.append(phone),
-        ), patch.object(views, '_control_password', return_value='Test1234'), \
-                patch.object(views, 'remember_outgoing'):
+        ), patch.object(control_service, '_control_password', return_value='Test1234'), \
+                patch.object(control_service, 'remember_outgoing'):
             response = self._post('#stop +56984008465 Test1234')
 
         self.assertEqual(response.status_code, 200)
@@ -202,10 +205,10 @@ class WhatsAppControlCommandTests(SimpleTestCase):
     def test_stop_from_lid_chat_pauses_the_lid(self):
         calls = []
         with patch.object(
-            views, 'pause_contact',
+            control_service, 'pause_contact',
             side_effect=lambda *args, **kwargs: calls.append((args, kwargs)),
-        ), patch.object(views, '_control_password', return_value='Test1234'), \
-                patch.object(views, 'remember_outgoing'):
+        ), patch.object(control_service, '_control_password', return_value='Test1234'), \
+                patch.object(control_service, 'remember_outgoing'):
             response = self._post(
                 '#stop +56984008465 Test1234',
                 contact_phone='159132850077835',
@@ -220,8 +223,8 @@ class WhatsAppControlCommandTests(SimpleTestCase):
         )
 
     def test_paused_chat_does_not_call_groq(self):
-        with patch.object(views, 'is_contact_paused', return_value=True), \
-                patch.object(views, 'get_response') as get_response:
+        with patch.object(control_service, 'is_contact_paused', return_value=True), \
+                patch.object(webhook_view, 'get_response') as get_response:
             response = self._post('Aún así respondes')
 
         get_response.assert_not_called()
@@ -229,9 +232,9 @@ class WhatsAppControlCommandTests(SimpleTestCase):
         self.assertTrue(response.data['paused'])
 
     def test_echo_of_command_reply_is_ignored(self):
-        with patch.object(views, 'is_contact_paused', return_value=False), \
-                patch.object(views, 'is_recent_outgoing', return_value=True), \
-                patch.object(views, 'get_response') as get_response:
+        with patch.object(control_service, 'is_contact_paused', return_value=False), \
+                patch.object(webhook_view, 'is_recent_outgoing', return_value=True), \
+                patch.object(webhook_view, 'get_response') as get_response:
             response = self._post('Listo, pausé el bot para +56984008465.')
 
         get_response.assert_not_called()
@@ -362,7 +365,7 @@ class ContactApiTests(SimpleTestCase):
             'last_activity': SimpleNamespace(isoformat=lambda: '2026-11-06T14:00:00+00:00'),
         }]
         with patch.object(
-            views, 'list_tenant_contacts', return_value=response_data
+            contacts_view, 'list_tenant_contacts', return_value=response_data
         ):
             request = self._request('get', '/api/contacts/', {})
             response = views.ContactListView.as_view()(request)
@@ -380,7 +383,7 @@ class ContactApiTests(SimpleTestCase):
             'contact_name': 'Nicolás',
         }
         with patch.object(
-            views,
+            contacts_view,
             'pause_contact',
             side_effect=lambda tenant, phone, display, **kwargs: paused.append(phone),
         ):
@@ -398,7 +401,7 @@ class ContactApiTests(SimpleTestCase):
             'contact_name': 'Yo 🤫',
         }
         with patch.object(
-            views,
+            contacts_view,
             'pause_contact',
             side_effect=lambda tenant, phone, display, **kwargs: paused.append(phone),
         ):
@@ -409,7 +412,7 @@ class ContactApiTests(SimpleTestCase):
         self.assertEqual(paused, ['yo 🤫'])
 
     def test_pause_endpoint_requires_a_reference(self):
-        with patch.object(views, 'pause_contact') as pause_contact:
+        with patch.object(contacts_view, 'pause_contact') as pause_contact:
             request = self._request('post', '/api/contacts/pause/', {})
             response = views.ContactPauseView.as_view()(request)
 
@@ -423,7 +426,7 @@ class ContactApiTests(SimpleTestCase):
             'contact_name': 'Nicolás',
         }
         with patch.object(
-            views,
+            contacts_view,
             'resume_contact',
             side_effect=lambda tenant, phone: resumed.append(phone),
         ):
@@ -435,7 +438,7 @@ class ContactApiTests(SimpleTestCase):
         self.assertEqual(resumed, ['984008465'])
 
     def test_resume_endpoint_requires_a_reference(self):
-        with patch.object(views, 'resume_contact') as resume_contact:
+        with patch.object(contacts_view, 'resume_contact') as resume_contact:
             request = self._request('post', '/api/contacts/resume/', {})
             response = views.ContactResumeView.as_view()(request)
 

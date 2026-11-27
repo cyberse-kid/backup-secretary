@@ -211,10 +211,9 @@ WHATSAPP_RESPONSE_DELAY_SECONDS = config(
 FIREBASE_CREDENTIALS_PATH = config('FIREBASE_CREDENTIALS_PATH', default='firebase.json')
 
 
-# ── Celery & Redis ──────────────────────────────────────────────
-# En Azure Cache for Redis se suele usar rediss:// (con SSL en puerto 6380)
-CELERY_BROKER_URL     = config('REDIS_URL', default='redis://localhost:6379/0')
-CELERY_RESULT_BACKEND = CELERY_BROKER_URL
+# ── Tareas en segundo plano ─────────────────────────────────────
+# No hay Celery ni Redis: el procesamiento es sincrono en el request.
+# Si en 1.0 hace falta una cola real, reintroducir aqui CELERY_* y REDIS_URL.
 
 
 # ── Password validation ─────────────────────────────────────────
