@@ -74,6 +74,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'core.middleware.RequestIdMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -288,3 +289,34 @@ if not DEBUG:
 CORS_ALLOW_ALL_ORIGINS = config('CORS_ALLOW_ALL_ORIGINS', default=DEBUG, cast=bool)
 cors_origins_raw = config('CORS_ALLOWED_ORIGINS', default="")
 CORS_ALLOWED_ORIGINS = [orig.strip() for orig in cors_origins_raw.split(",") if orig.strip()]
+
+# ── Logging estructurado (JSON por stdout, visible en los logs de Azure) ─────
+LOG_LEVEL = config('LOG_LEVEL', default='INFO').upper()
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'filters': {
+        'request_id': {'()': 'core.logging.RequestIdFilter'},
+    },
+    'formatters': {
+        'json': {'()': 'core.logging.JsonFormatter'},
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'json',
+            'filters': ['request_id'],
+        },
+    },
+    'root': {'handlers': ['console'], 'level': LOG_LEVEL},
+    'loggers': {
+        # Sin handlers propios (los de Django duplicarían líneas): propagan a root.
+        'django': {'handlers': [], 'level': LOG_LEVEL, 'propagate': True},
+        'django.request': {'handlers': [], 'propagate': True},
+        'chats': {'handlers': [], 'level': LOG_LEVEL, 'propagate': True},
+        'notifications': {'handlers': [], 'level': LOG_LEVEL, 'propagate': True},
+        'core': {'handlers': [], 'level': LOG_LEVEL, 'propagate': True},
+        'request': {'handlers': [], 'level': LOG_LEVEL, 'propagate': True},
+    },
+}
