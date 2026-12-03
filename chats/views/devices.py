@@ -3,12 +3,12 @@ from rest_framework.response import Response
 from rest_framework.parsers import JSONParser
 from .base import TenantMixin
 
-# ÔöÇÔöÇ Device Token ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
+# ── Device Token ──────────────────────────────────────────────────────────────
 
 class RegisterDeviceView(TenantMixin, APIView):
     """
     POST /api/auth/register-device/
-    La app Android registra su token FCM al iniciar sesi├│n.
+    La app Android registra su token FCM al iniciar sesión.
     """
     parser_classes = [JSONParser]
 

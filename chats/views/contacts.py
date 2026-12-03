@@ -12,14 +12,14 @@ from ..services.control import (
 )
 from .base import TenantMixin
 
-# ÔöÇÔöÇ Contactos (control del bot por contacto) ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
+# ── Contactos (control del bot por contacto) ─────────────────────────────────
 
 class ContactListView(TenantMixin, APIView):
     """
     GET /api/contacts/
-    Contactos del tenant (uno por conversaci├│n, contactos m├ís recientes
+    Contactos del tenant (uno por conversación, contactos más recientes
     primero) con el estado del bot: paused + last_activity, message_count.
-    La app Android usa esto para la secci├│n de Contactos.
+    La app Android usa esto para la sección de Contactos.
     """
     def get(self, request):
         tenant_id = self.get_tenant_id()
@@ -36,7 +36,7 @@ class ContactPauseView(TenantMixin, APIView):
     POST /api/contacts/pause/
     Pausa el bot para un contacto (el negocio responde manualmente).
     Body: { "contact_phone": "...", "contact_name": "..." }
-    Se pausan todas las claves del contacto (tel├®fono, y el nombre si la app
+    Se pausan todas las claves del contacto (teléfono, y el nombre si la app
     lo usa como identificador), igual que hace el comando #stop.
     """
     parser_classes = [JSONParser]

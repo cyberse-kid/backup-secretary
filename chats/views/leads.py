@@ -7,7 +7,7 @@ from ..repository import (
 )
 from .base import TenantMixin
 
-# ÔöÇÔöÇ Leads ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
+# ── Leads ─────────────────────────────────────────────────────────────────────
 
 class LeadListView(TenantMixin, APIView):
     """
@@ -52,7 +52,7 @@ class LeadStatusView(TenantMixin, APIView):
     """
     PUT /api/leads/<interaction_id>/status/
     La app Android actualiza el estado de un lead.
-    Estados v├ílidos: lead_captured ÔåÆ contacted ÔåÆ in_progress ÔåÆ closed | lost
+    Estados válidos: lead_captured → contacted → in_progress → closed | lost
     """
     parser_classes = [JSONParser]
 
@@ -66,7 +66,7 @@ class LeadStatusView(TenantMixin, APIView):
         VALID = ['lead_captured', 'contacted', 'in_progress', 'closed', 'lost']
         if new_status not in VALID:
             return Response(
-                {'error': f'Status inv├ílido. Opciones: {VALID}'},
+                {'error': f'Status inválido. Opciones: {VALID}'},
                 status=400
             )
 

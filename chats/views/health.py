@@ -2,13 +2,13 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny
 
-# ÔöÇÔöÇ Salud del servicio ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
+# ── Salud del servicio ───────────────────────────────────────────────────────
 
 class HealthView(APIView):
     """
     GET /api/health/
     Comprueba PostgreSQL y MongoDB con timeouts cortos.
-    P├║blico y sin datos sensibles: sirve para detectar si la app puede
+    Público y sin datos sensibles: sirve para detectar si la app puede
     conectarse a sus bases de datos.
     """
     authentication_classes = []

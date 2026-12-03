@@ -11,12 +11,12 @@ from ..groq_service import get_response
 from ..audio_service import transcribe
 from .base import TenantMixin
 
-# ÔöÇÔöÇ Audio gen├®rico (testing) ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
+# ── Audio genérico (testing) ──────────────────────────────────────────────────
 
 class AudioTranscribeView(TenantMixin, APIView):
     """
     POST /api/audio/transcribe/
-    Transcripci├│n directa para testing. En producci├│n usar /api/whatsapp/audio/.
+    Transcripción directa para testing. En producción usar /api/whatsapp/audio/.
     """
     parser_classes = [MultiPartParser]
 

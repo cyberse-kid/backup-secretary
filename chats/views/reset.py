@@ -15,7 +15,7 @@ from .base import TenantMixin
 
 logger = logging.getLogger(__name__)
 
-# ÔöÇÔöÇ Reinicio de chat por API (solo testing) ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
+# ── Reinicio de chat por API (solo testing) ──────────────────────────────────
 
 class ResetChatView(TenantMixin, APIView):
     """
@@ -25,7 +25,7 @@ class ResetChatView(TenantMixin, APIView):
     Body JSON:
       {
         "password": "clave-configurada-en-CHAT_RESET_PASSWORD",
-        "contact_phone": "+56911111111",   # para borrar una sola conversaci├│n
+        "contact_phone": "+56911111111",   # para borrar una sola conversación
         "all": true                        # o true para borrar todo el tenant
       }
     """
@@ -34,13 +34,13 @@ class ResetChatView(TenantMixin, APIView):
     def post(self, request):
         if not _reset_password_configured():
             return Response(
-                {'error': 'El reinicio de chat est├í deshabilitado.'},
+                {'error': 'El reinicio de chat está deshabilitado.'},
                 status=403,
             )
 
         password = str(request.data.get('password') or '')
         if not _reset_password_ok(password):
-            return Response({'error': 'Contrase├▒a incorrecta.'}, status=403)
+            return Response({'error': 'Contraseña incorrecta.'}, status=403)
 
         tenant_id = self.get_tenant_id()
         delete_all = _truthy(request.data.get('all', False))
@@ -67,7 +67,7 @@ class ResetChatView(TenantMixin, APIView):
         session_id = f"{tenant_id}_{contact_phone}"
         deleted = reset_session(tenant_id, session_id)
         logger.info(
-            "Reset de sesi├│n por API: sesi├│n=%s borrados=%s",
+            "Reset de sesión por API: sesión=%s borrados=%s",
             session_id, deleted,
         )
         return Response({

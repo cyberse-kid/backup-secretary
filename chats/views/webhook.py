@@ -55,7 +55,7 @@ from .base import TenantMixin
 
 logger = logging.getLogger(__name__)
 
-# ÔöÇÔöÇ Webhook gen├®rico (testing / integraciones externas) ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
+# ── Webhook genérico (testing / integraciones externas) ──────────────────────
 
 class ChatWebhookView(TenantMixin, APIView):
     """
@@ -109,13 +109,13 @@ class ChatWebhookView(TenantMixin, APIView):
         })
 
 
-# ÔöÇÔöÇ WhatsApp ÔÇö llamados desde la app Android ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
+# ── WhatsApp — llamados desde la app Android ─────────────────────────────────
 
 class WhatsAppMessageView(TenantMixin, APIView):
     """
     POST /api/whatsapp/message/
-    La app Android manda aqu├¡ cada mensaje de texto que llega a WhatsApp.
-    Groq genera la respuesta y la app la escribe autom├íticamente.
+    La app Android manda aquí cada mensaje de texto que llega a WhatsApp.
+    Groq genera la respuesta y la app la escribe automáticamente.
     """
     parser_classes = [JSONParser]
 
@@ -135,13 +135,13 @@ class WhatsAppMessageView(TenantMixin, APIView):
 
             session_id = f"{tenant_id}_{contact_phone}"
 
-            # ÔöÇÔöÇ 0) Reinicio manual del chat (solo testing, con contrase├▒a).
+            # ── 0) Reinicio manual del chat (solo testing, con contraseña).
             # Va antes de las guardas anti-eco/duplicados y NO se guarda en
-            # Mongo, para que la contrase├▒a no quede persistida.
+            # Mongo, para que la contraseña no quede persistida.
             reset_args = _parse_reset_command(message)
             if reset_args is not None:
                 if not _reset_password_configured():
-                    reply = 'El reinicio de chat est├í deshabilitado.'
+                    reply = 'El reinicio de chat está deshabilitado.'
                     _remember_reply(tenant_id, session_id, reply)
                     return Response(_reset_payload(
                         reply, 0, session_id, reset=False,
@@ -151,7 +151,7 @@ class WhatsAppMessageView(TenantMixin, APIView):
                     _split_optional_phone_and_password(reset_args)
                 )
                 if not _reset_password_ok(reset_password):
-                    reply = 'No pude reiniciar el chat: contrase├▒a incorrecta.'
+                    reply = 'No pude reiniciar el chat: contraseña incorrecta.'
                     _remember_reply(tenant_id, session_id, reply)
                     return Response(_reset_payload(
                         reply, 0, session_id, reset=False,
@@ -160,18 +160,18 @@ class WhatsAppMessageView(TenantMixin, APIView):
                 if targeted:
                     deleted = _reset_sessions_for_phone(tenant_id, target_phone)
                     logger.info(
-                        "Chat reiniciado por comando: tel├®fono=%s borrados=%s",
+                        "Chat reiniciado por comando: teléfono=%s borrados=%s",
                         target_display, deleted,
                     )
                     if deleted:
                         reply = (
-                            f'Listo, reinici├® el chat de {target_display}. '
-                            f'Borr├® {deleted} mensajes.'
+                            f'Listo, reinicié el chat de {target_display}. '
+                            f'Borré {deleted} mensajes.'
                         )
                     else:
                         reply = (
-                            f'No encontr├® historial para {target_display}; '
-                            'ese chat ya est├í limpio.'
+                            f'No encontré historial para {target_display}; '
+                            'ese chat ya está limpio.'
                         )
                     _remember_reply(
                         tenant_id, f'{tenant_id}_{target_display}', reply
@@ -182,11 +182,11 @@ class WhatsAppMessageView(TenantMixin, APIView):
 
                 deleted = reset_session(tenant_id, session_id)
                 logger.info(
-                    "Chat reiniciado por comando: sesi├│n=%s borrados=%s",
+                    "Chat reiniciado por comando: sesión=%s borrados=%s",
                     session_id, deleted,
                 )
                 reply = (
-                    f'Listo, reinici├® este chat. Borr├® {deleted} mensajes. '
+                    f'Listo, reinicié este chat. Borré {deleted} mensajes. '
                     'Puedes escribir de nuevo para empezar.'
                 )
                 _remember_reply(tenant_id, session_id, reply)
@@ -196,20 +196,20 @@ class WhatsAppMessageView(TenantMixin, APIView):
                     session_id,
                 ))
 
-            # ÔöÇÔöÇ 0b) Pausar / reactivar el bot para un contacto.
-            # Tambi├®n se intercepta antes de las guardas y no se guarda en Mongo.
+            # ── 0b) Pausar / reactivar el bot para un contacto.
+            # También se intercepta antes de las guardas y no se guarda en Mongo.
             control = _parse_control_command(message)
             if control is not None:
                 action, args = control
                 if not _control_enabled():
-                    reply = 'El control del bot est├í deshabilitado.'
+                    reply = 'El control del bot está deshabilitado.'
                     _remember_reply(tenant_id, session_id, reply)
                     return Response(_control_payload(reply, action, False))
 
                 if action == 'admin':
                     if not _control_password_ok(args):
                         reply = (
-                            'No pude mostrar la ayuda: contrase├▒a incorrecta.'
+                            'No pude mostrar la ayuda: contraseña incorrecta.'
                         )
                     else:
                         reply = _admin_help_text(tenant_id)
@@ -220,7 +220,7 @@ class WhatsAppMessageView(TenantMixin, APIView):
                     if not _control_password_ok(args):
                         reply = (
                             'No pude consultar los chats pausados: '
-                            'contrase├▒a incorrecta.'
+                            'contraseña incorrecta.'
                         )
                     else:
                         paused = list_paused_contacts(tenant_id)
@@ -233,7 +233,7 @@ class WhatsAppMessageView(TenantMixin, APIView):
                                     doc.get('display_phone') or doc.get('phone')
                                 )
                                 # Un mismo cliente puede tener una pausa por
-                                # tel├®fono y otra por LID: se muestra una vez.
+                                # teléfono y otra por LID: se muestra una vez.
                                 if label and label not in numbers:
                                     numbers.append(label)
                             reply = 'Chats pausados:\n' + '\n'.join(numbers)
@@ -243,13 +243,13 @@ class WhatsAppMessageView(TenantMixin, APIView):
                 phone_token, password = _split_phone_and_password(args)
                 phone = _phone_key(phone_token)
                 if not phone:
-                    reply = f'Uso: #{action} +569XXXXXXXX <contrase├▒a>'
+                    reply = f'Uso: #{action} +569XXXXXXXX <contraseña>'
                     _remember_reply(tenant_id, session_id, reply)
                     return Response(_control_payload(reply, action, False))
                 if not _control_password_ok(password):
                     reply = (
                         'No pude cambiar el control del chat: '
-                        'contrase├▒a incorrecta.'
+                        'contraseña incorrecta.'
                     )
                     _remember_reply(tenant_id, session_id, reply)
                     return Response(_control_payload(reply, action, False))
@@ -263,9 +263,9 @@ class WhatsAppMessageView(TenantMixin, APIView):
                         "Bot pausado para %s (tenant=%s)", display, tenant_id
                     )
                     reply = (
-                        f'Listo, paus├® el bot para {display}. '
-                        'Ahora puedes responder t├║. '
-                        f'Para reactivarlo: #start {display} <contrase├▒a>.'
+                        f'Listo, pausé el bot para {display}. '
+                        'Ahora puedes responder tú. '
+                        f'Para reactivarlo: #start {display} <contraseña>.'
                     )
                     _remember_reply(tenant_id, session_id, reply)
                     return Response(_control_payload(reply, action, True))
@@ -276,19 +276,19 @@ class WhatsAppMessageView(TenantMixin, APIView):
                 logger.info(
                     "Bot reactivado para %s (tenant=%s)", display, tenant_id
                 )
-                reply = f'Listo, reactiv├® el bot para {display}.'
+                reply = f'Listo, reactivé el bot para {display}.'
                 _remember_reply(tenant_id, session_id, reply)
                 return Response(_control_payload(reply, action, False))
 
-            # ÔöÇÔöÇ 1) Mensaje enviado por el propio negocio (si la app lo informa).
+            # ── 1) Mensaje enviado por el propio negocio (si la app lo informa).
             if _is_outgoing(data):
                 return Response(_ignored_payload('outgoing_message'))
 
-            # ÔöÇÔöÇ 2) Chat pausado manualmente por el negocio: no responder.
+            # ── 2) Chat pausado manualmente por el negocio: no responder.
             if _is_contact_paused(tenant_id, contact_phone, contact_name):
                 return Response(_paused_payload())
 
-            # ÔöÇÔöÇ 3) ID de WhatsApp ya procesado (wamid / message_id).
+            # ── 3) ID de WhatsApp ya procesado (wamid / message_id).
             message_id = str(
                 data.get('message_id') or data.get('wamid') or ''
             ).strip()
@@ -297,7 +297,7 @@ class WhatsAppMessageView(TenantMixin, APIView):
                 if previous:
                     return Response(_duplicate_payload(previous))
 
-            # ÔöÇÔöÇ 4) Auto-eco de respuestas que no se guardan como interacci├│n
+            # ── 4) Auto-eco de respuestas que no se guardan como interacción
             # (comandos, reset, ayuda). La app puede reenviar el mensaje que
             # acaba de escribir el bot como si fuera del cliente.
             if is_recent_outgoing(
@@ -307,7 +307,7 @@ class WhatsAppMessageView(TenantMixin, APIView):
             ):
                 return Response(_ignored_payload('own_message'))
 
-            # Auto-eco: el texto es la ├║ltima respuesta que envi├│ el bot.
+            # Auto-eco: el texto es la última respuesta que envió el bot.
             echo = find_last_bot_response(
                 session_id,
                 settings.WHATSAPP_SELF_MESSAGE_WINDOW_SECONDS,
@@ -327,7 +327,7 @@ class WhatsAppMessageView(TenantMixin, APIView):
                     'own_message', str(echo.get('_id', ''))
                 ))
 
-            # ÔöÇÔöÇ 5) Mismo mensaje del cliente ya respondido hace poco.
+            # ── 5) Mismo mensaje del cliente ya respondido hace poco.
             repeated = find_recent_by_text(
                 session_id,
                 message,
@@ -336,12 +336,12 @@ class WhatsAppMessageView(TenantMixin, APIView):
             if repeated:
                 return Response(_duplicate_payload(repeated))
 
-            # ÔöÇÔöÇ 6) Pausa opcional antes de responder.
+            # ── 6) Pausa opcional antes de responder.
             delay = getattr(settings, 'WHATSAPP_RESPONSE_DELAY_SECONDS', 0) or 0
             if delay > 0:
                 time.sleep(delay)
 
-            # ÔöÇÔöÇ 7) ID determinista: corta duplicados concurrentes entre workers.
+            # ── 7) ID determinista: corta duplicados concurrentes entre workers.
             interaction_id = _dedupe_id(tenant_id, session_id, message)
             try:
                 create_interaction({
@@ -368,7 +368,7 @@ class WhatsAppMessageView(TenantMixin, APIView):
                 result.get('interview_complete', False),
             )
 
-            # ÔöÇÔöÇ Notificaciones seg├║n el estado del lead ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
+            # ── Notificaciones según el estado del lead ──────────────────────
             if result['is_lead']:
                 from notifications.fcm_service import notify_new_lead
                 notify_new_lead(tenant_id, interaction_id, contact_name, message)

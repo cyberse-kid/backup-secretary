@@ -22,17 +22,17 @@ _OUTGOING_FLAGS = (
 
 
 def _normalize(text: str) -> str:
-    """Normaliza espacios y may├║sculas para comparar mensajes."""
+    """Normaliza espacios y mayúsculas para comparar mensajes."""
     return ' '.join((text or '').split()).strip().casefold()
 
 
 def _is_outgoing(data) -> bool:
-    """La app puede avisar que el mensaje lo envi├│ el propio negocio."""
+    """La app puede avisar que el mensaje lo envió el propio negocio."""
     for key in _OUTGOING_FLAGS:
         value = data.get(key)
         if value is True:
             return True
-        if str(value).strip().lower() in ('true', '1', 'yes', 'si', 's├¡'):
+        if str(value).strip().lower() in ('true', '1', 'yes', 'si', 'sí'):
             return True
     return False
 
@@ -77,7 +77,7 @@ def _dedupe_id(tenant_id: str, session_id: str, message: str) -> str:
     return hashlib.sha256(seed.encode('utf-8')).hexdigest()
 
 
-# ÔöÇÔöÇ Reinicio de chat con contrase├▒a (solo para testing) ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
+# ── Reinicio de chat con contraseña (solo para testing) ─────────────────────
 
 _RESET_COMMAND_RE = re.compile(
     r'^\s*(?:[#/!.]\s*reset|reiniciar\s+(?:el\s+)?chat)\b\s*(?P<password>.*)$',
@@ -91,8 +91,8 @@ def _parse_reset_command(message: str):
     Devuelve None si es un mensaje normal.
 
     Formatos aceptados:
-      #reset <contrase├▒a>                  (chat actual)
-      #reset <tel├®fono> <contrase├▒a>       (chat de ese cliente)
+      #reset <contraseña>                  (chat actual)
+      #reset <teléfono> <contraseña>       (chat de ese cliente)
       /reset, !reset, .reset, reiniciar chat
     """
     match = _RESET_COMMAND_RE.match(message or '')
@@ -106,7 +106,7 @@ def _reset_password_configured() -> bool:
 
 
 def _reset_password_ok(candidate: str) -> bool:
-    """Compara la contrase├▒a en tiempo constante."""
+    """Compara la contraseña en tiempo constante."""
     expected = getattr(settings, 'CHAT_RESET_PASSWORD', '') or ''
     if not expected:
         return False
@@ -134,10 +134,10 @@ def _reset_payload(reply: str, deleted: int, session_id: str = '',
 def _truthy(value) -> bool:
     if value is True:
         return True
-    return str(value).strip().lower() in ('true', '1', 'yes', 'si', 's├¡', 'all')
+    return str(value).strip().lower() in ('true', '1', 'yes', 'si', 'sí', 'all')
 
 
-# ÔöÇÔöÇ Pausar / reactivar el bot por contacto (solo testing / uso del negocio) ÔöÇÔöÇ
+# ── Pausar / reactivar el bot por contacto (solo testing / uso del negocio) ──
 
 _CONTROL_COMMANDS = {
     'stop':    'stop',
@@ -156,14 +156,14 @@ _CONTROL_COMMANDS = {
 }
 
 _CONTROL_COMMAND_RE = re.compile(
-    r'^\s*[#/!.]\s*(?P<command>[a-zA-Z├í├®├¡├│├║├▒├ü├ë├ì├ô├Ü├æ]+)\b\s*(?P<args>.*)$',
+    r'^\s*[#/!.]\s*(?P<command>[a-zA-ZáéíóúñÁÉÍÓÚÑ]+)\b\s*(?P<args>.*)$',
     re.IGNORECASE | re.DOTALL,
 )
 
 
 def _parse_control_command(message: str):
     """
-    Devuelve (acci├│n, argumentos) si el mensaje es un comando de control,
+    Devuelve (acción, argumentos) si el mensaje es un comando de control,
     o None si es un mensaje normal.
 
     Acciones: stop | start | status
@@ -179,8 +179,8 @@ def _parse_control_command(message: str):
 
 def _phone_key(value: str) -> str:
     """
-    Normaliza un tel├®fono para compararlo: solo d├¡gitos. Para n├║meros
-    chilenos deja los ├║ltimos 9 d├¡gitos (9XXXXXXXX), as├¡ da lo mismo escribir
+    Normaliza un teléfono para compararlo: solo dígitos. Para números
+    chilenos deja los últimos 9 dígitos (9XXXXXXXX), así da lo mismo escribir
     +56912345678 o 912345678.
     """
     digits = re.sub(r'\D', '', value or '')
@@ -199,11 +199,11 @@ def _display_phone(value: str) -> str:
 
 def _contact_key(value: str) -> str:
     """
-    Identificador estable de una conversaci├│n.
+    Identificador estable de una conversación.
 
-    Si el valor trae d├¡gitos se usa el tel├®fono normalizado. Si no (la app
+    Si el valor trae dígitos se usa el teléfono normalizado. Si no (la app
     Android puede mandar el nombre del contacto en `contact_phone`), se usa el
-    texto normalizado, as├¡ la pausa funciona igual.
+    texto normalizado, así la pausa funciona igual.
     """
     return _phone_key(value) or _normalize(value)
 
@@ -218,8 +218,8 @@ def _remember_reply(tenant_id: str, session_id: str, reply: str) -> None:
 
 def _contact_keys(contact_phone: str, contact_name: str) -> list:
     """
-    Claves con las que se identifica una conversaci├│n. Con un tel├®fono real se
-    usa solo ese tel├®fono; si la app manda un nombre, se usan tambi├®n el nombre
+    Claves con las que se identifica una conversación. Con un teléfono real se
+    usa solo ese teléfono; si la app manda un nombre, se usan también el nombre
     del contacto y el identificador recibido.
     """
     keys = [_contact_key(contact_phone)]
@@ -244,12 +244,12 @@ def _pause_current_contact(tenant_id: str, contact_phone: str,
                            contact_name: str, typed_phone: str,
                            typed_display: str = '') -> None:
     """
-    Pausa tambi├®n la conversaci├│n desde la que se envi├│ el comando.
+    Pausa también la conversación desde la que se envió el comando.
 
     La app puede identificar al contacto con un nombre o con un LID de WhatsApp
-    (`123456789012345@lid`), que no coinciden con el tel├®fono escrito en el
-    comando. Esa conversaci├│n se pausa igual y queda ligada al tel├®fono para
-    poder reactivarla con `#start <tel├®fono>`.
+    (`123456789012345@lid`), que no coinciden con el teléfono escrito en el
+    comando. Esa conversación se pausa igual y queda ligada al teléfono para
+    poder reactivarla con `#start <teléfono>`.
     """
     display = typed_display or contact_phone or contact_name or typed_phone
     for key in _contact_keys(contact_phone, contact_name):
@@ -293,7 +293,7 @@ def _control_enabled() -> bool:
 
 
 def _control_password() -> str:
-    """Contrase├▒a de control: CHAT_CONTROL_PASSWORD o, si no, CHAT_RESET_PASSWORD."""
+    """Contraseña de control: CHAT_CONTROL_PASSWORD o, si no, CHAT_RESET_PASSWORD."""
     return (
         getattr(settings, 'CHAT_CONTROL_PASSWORD', '')
         or getattr(settings, 'CHAT_RESET_PASSWORD', '')
@@ -312,8 +312,8 @@ def _control_password_ok(candidate: str) -> bool:
 
 def _split_phone_and_password(args: str):
     """
-    Separa los argumentos de #stop/#start: '<tel├®fono> <contrase├▒a>'.
-    La contrase├▒a es la ├║ltima palabra, as├¡ el tel├®fono puede llevar espacios.
+    Separa los argumentos de #stop/#start: '<teléfono> <contraseña>'.
+    La contraseña es la última palabra, así el teléfono puede llevar espacios.
     """
     args = (args or '').strip()
     if not args:
@@ -329,7 +329,7 @@ def _split_optional_phone_and_password(args: str):
     """
     Para #reset:
       '<clave>'              -> reinicia el chat actual
-      '<tel├®fono> <clave>'   -> reinicia el chat de ese tel├®fono
+      '<teléfono> <clave>'   -> reinicia el chat de ese teléfono
     Devuelve (phone_key, display_phone, password, targeted).
     """
     args = (args or '').strip()
@@ -345,7 +345,7 @@ def _split_optional_phone_and_password(args: str):
 
 
 def _reset_sessions_for_phone(tenant_id: str, phone: str) -> int:
-    """Borra el historial de todas las sesiones que correspondan a ese tel├®fono."""
+    """Borra el historial de todas las sesiones que correspondan a ese teléfono."""
     sessions = [
         session_id
         for session_id in list_session_ids(tenant_id)
@@ -367,7 +367,7 @@ def _admin_help_text(tenant_id: str) -> str:
         '*#reset +569XXXXXXXX CLAVE*\n'
         'Reinicia el chat de ese cliente.\n\n'
         '*#stop +569XXXXXXXX CLAVE*\n'
-        'Pausa el bot para ese cliente (respondes t├║).\n\n'
+        'Pausa el bot para ese cliente (respondes tú).\n\n'
         '*#start +569XXXXXXXX CLAVE*\n'
         'Reactiva el bot para ese cliente.\n\n'
         '*#status CLAVE*\n'
@@ -376,7 +376,7 @@ def _admin_help_text(tenant_id: str) -> str:
         f'Reinicio: {reset_state}\n'
         f'Control: {control_state}\n'
         f'Chats pausados: {paused_count}\n\n'
-        'Tambi├®n sirven #help, #comandos y #ayuda.'
+        'También sirven #help, #comandos y #ayuda.'
     )
 
 
@@ -398,5 +398,5 @@ def _paused_payload() -> dict:
 
 
 
-# ÔöÇÔöÇ Mixin compartido ÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇÔöÇ
+# ── Mixin compartido ─────────────────────────────────────────────────────────
 
