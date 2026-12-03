@@ -1,6 +1,6 @@
 # Estado del proyecto
 
-Fecha: 2026-12-03 · Rama: `fase-0` (base: `main`). Rama `fase-0` con el trabajo de la Fase 0; el tag `v0.1-alpha` se crea sobre el commit desplegado tras el merge a main.
+Fecha: 2026-12-03 · Rama: `main`. El tag `v0.1-alpha` se crea sobre el commit desplegado.
 
 Nota para retomar el proyecto en unos meses.
 
