@@ -18,6 +18,7 @@ from chats.views import (
     ContactListView,
     ContactPauseView,
     ContactResumeView,
+    MetaWebhookView,
 )
 
 urlpatterns = [
@@ -37,7 +38,8 @@ urlpatterns = [
     path('api/whatsapp/message/',     WhatsAppMessageView.as_view()),
     path('api/whatsapp/audio/',       WhatsAppAudioView.as_view()),
     path('api/whatsapp/reset/',       ResetChatView.as_view()),
-    path('api/health/',               HealthView.as_view()),
+    path('api/whatsapp/webhook/',     MetaWebhookView.as_view(), name='whatsapp-meta-webhook'),
+    path('api/health/',             HealthView.as_view()),
 
     # Leads
     path('api/leads/',                             LeadListView.as_view()),

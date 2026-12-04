@@ -59,6 +59,9 @@ from .leads import (
     LeadDetailView,
     LeadStatusView,
 )
+from .meta_webhook import (
+    MetaWebhookView,
+)
 from .reset import (
     ResetChatView,
 )

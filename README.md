@@ -90,6 +90,8 @@ Se leen con `python-decouple` (archivo `.env` o variables del entorno). Solo se 
 | `WHATSAPP_DEDUPE_BUCKET_SECONDS` | Tamaño del bloque del ID anti-duplicados concurrentes. |
 | `WHATSAPP_CONVERSATION_RESET_HOURS` | Horas de inactividad tras las que la conversación se considera nueva. |
 | `WHATSAPP_RESPONSE_DELAY_SECONDS` | Pausa opcional antes de responder. |
+| `WHATSAPP_VERIFY_TOKEN` | Token que Meta envía al verificar el webhook (`GET /api/whatsapp/webhook/`); vacío = rechaza todo. |
+| `WHATSAPP_APP_SECRET` | App Secret de Meta para validar la firma `X-Hub-Signature-256` de los eventos; vacío = rechaza todo. |
 | `FIREBASE_CREDENTIALS_PATH` | Ruta al JSON de credenciales de Firebase. |
 | `DJANGO_SUPERUSER_USERNAME`, `DJANGO_SUPERUSER_EMAIL`, `DJANGO_SUPERUSER_PASSWORD` | Opcionales: `startup.sh` crea el superusuario del admin. |
 | `GUNICORN_WORKERS` | Workers de gunicorn en `startup.sh` (por defecto 2). |
@@ -107,6 +109,7 @@ Contrato detallado del webhook en [WHATSAPP_API.md](WHATSAPP_API.md).
 | `POST /api/auth/token/` (+ `/refresh/`) | Login; JWT con `tenant_id`. |
 | `POST /api/whatsapp/message/` | Webhook de texto (app Android). |
 | `POST /api/whatsapp/audio/` | Webhook de audio (Whisper + Groq). |
+| `GET/POST /api/whatsapp/webhook/` | Webhook de la WhatsApp Cloud API de Meta (verificación y eventos firmados; solo almacena). |
 | `POST /api/whatsapp/reset/` | Reinicia un chat o todo el tenant (con contraseña). |
 | `GET /api/leads/`, `/api/leads/<id>/`, `/api/leads/<id>/status/` | Leads para la app web. |
 | `GET /api/contacts/`, `POST /api/contacts/pause/`, `POST /api/contacts/resume/` | Listar y pausar/reanudar el bot por contacto. |

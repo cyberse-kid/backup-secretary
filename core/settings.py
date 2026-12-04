@@ -205,6 +205,11 @@ CHAT_CONTROL_PASSWORD = config('CHAT_CONTROL_PASSWORD', default='')
 WHATSAPP_RESPONSE_DELAY_SECONDS = config(
     'WHATSAPP_RESPONSE_DELAY_SECONDS', default=0.0, cast=float
 )
+# WhatsApp Cloud API (Meta): token de verificación del webhook (GET) y
+# App Secret para validar la firma X-Hub-Signature-256 (POST).
+# Si están vacíos, el endpoint rechaza todo.
+WHATSAPP_VERIFY_TOKEN = config('WHATSAPP_VERIFY_TOKEN', default='')
+WHATSAPP_APP_SECRET = config('WHATSAPP_APP_SECRET', default='')
 
 
 

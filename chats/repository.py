@@ -356,3 +356,13 @@ def get_session_history(session_id: str, limit: int = 10) -> list:
         .limit(limit)
     )
     return list(reversed(list(cursor)))
+
+
+def save_webhook_event(payload: dict) -> None:
+    """Guarda el evento crudo del webhook de Meta (TTL de 30 días por índice)."""
+    col('webhook_events').insert_one({
+        'received_at': datetime.now(timezone.utc),
+        'source': 'meta',
+        'object': payload.get('object'),
+        'payload': payload,
+    })

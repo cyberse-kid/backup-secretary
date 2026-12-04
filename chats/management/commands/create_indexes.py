@@ -35,4 +35,10 @@ class Command(BaseCommand):
         e.create_index([('created_at', ASCENDING)],
                        name='echo_ttl', expireAfterSeconds=3600)
 
+        # Eventos crudos del webhook de Meta: se conservan 30 días.
+        w = col('webhook_events')
+        w.create_index([('received_at', ASCENDING)],
+                       name='webhook_events_ttl',
+                       expireAfterSeconds=30 * 24 * 3600)
+
         self.stdout.write(self.style.SUCCESS('Índices creados correctamente'))
