@@ -10,8 +10,49 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from ..repository import save_webhook_event
+from ..whatsapp_cloud import send_text
+from .webhook import process_whatsapp_message
 
 logger = logging.getLogger(__name__)
+
+
+def _incoming_texts(payload):
+    """Extrae los mensajes de texto entrantes: (wa_id, nombre, texto, wamid)."""
+    for entry in payload.get('entry') or []:
+        for change in (entry.get('changes') or []) if isinstance(entry, dict) else []:
+            value = change.get('value') if isinstance(change, dict) else None
+            if not isinstance(value, dict):
+                continue
+            names = {
+                c.get('wa_id'): (c.get('profile') or {}).get('name', '')
+                for c in value.get('contacts') or [] if isinstance(c, dict)
+            }
+            for m in value.get('messages') or []:
+                if not isinstance(m, dict) or m.get('type') != 'text':
+                    continue
+                wa_id = str(m.get('from') or '')
+                body = str((m.get('text') or {}).get('body') or '')
+                if wa_id and body:
+                    yield wa_id, names.get(wa_id, ''), body, str(m.get('id') or '')
+
+
+def _reply_to_incoming(payload):
+    # shortcut: responde en línea (Groq + envío) antes del 200; si Meta empieza
+    # a reintentar por demora, pasar esto a una cola/tarea en segundo plano.
+    # Los reintentos igual se cortan por wamid en process_whatsapp_message.
+    for wa_id, name, body, wamid in _incoming_texts(payload):
+        try:
+            result = process_whatsapp_message(settings.WHATSAPP_TENANT_ID, {
+                'contact_phone': f'+{wa_id}',
+                'contact_name':  name,
+                'message':       body,
+                'message_id':    wamid,
+            })
+            reply = result.get('reply')
+            if reply:
+                send_text(wa_id, reply)
+        except Exception:
+            logger.exception('Meta webhook: no se pudo responder un mensaje')
 
 
 def _safe_eq(a: str, b: str) -> bool:
@@ -53,7 +94,8 @@ class MetaWebhookView(APIView):
     """
     GET  /api/whatsapp/webhook/  Verificación de Meta (hub.*): devuelve el challenge.
     POST /api/whatsapp/webhook/  Eventos firmados (X-Hub-Signature-256): se
-    guardan crudos en Mongo y se responde 200 rápido. No procesa mensajes.
+    guardan crudos en Mongo; los textos entrantes se responden con Groq por la
+    Cloud API. Siempre responde 200 a eventos con firma válida.
     """
     authentication_classes = []
     permission_classes = [AllowAny]
@@ -102,4 +144,5 @@ class MetaWebhookView(APIView):
             # 200 igual: un fallo nuestro no debe provocar reintentos de Meta.
             logger.exception('Meta webhook: no se pudo guardar el evento')
 
+        _reply_to_incoming(payload)
         return Response({'received': True}, status=200)

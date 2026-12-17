@@ -92,6 +92,10 @@ Se leen con `python-decouple` (archivo `.env` o variables del entorno). Solo se 
 | `WHATSAPP_RESPONSE_DELAY_SECONDS` | Pausa opcional antes de responder. |
 | `WHATSAPP_VERIFY_TOKEN` | Token que Meta envía al verificar el webhook (`GET /api/whatsapp/webhook/`); vacío = rechaza todo. |
 | `WHATSAPP_APP_SECRET` | App Secret de Meta para validar la firma `X-Hub-Signature-256` de los eventos; vacío = rechaza todo. |
+| `WHATSAPP_ACCESS_TOKEN` | Token (de usuario del sistema) para enviar respuestas por la Cloud API; vacío = no envía. |
+| `WHATSAPP_PHONE_NUMBER_ID` | Phone number ID del número de WhatsApp en Meta. |
+| `WHATSAPP_GRAPH_VERSION` | Versión de la Graph API (por defecto `v23.0`). |
+| `WHATSAPP_TENANT_ID` | Tenant al que se asignan los mensajes de la Cloud API (por defecto `default`). |
 | `FIREBASE_CREDENTIALS_PATH` | Ruta al JSON de credenciales de Firebase. |
 | `DJANGO_SUPERUSER_USERNAME`, `DJANGO_SUPERUSER_EMAIL`, `DJANGO_SUPERUSER_PASSWORD` | Opcionales: `startup.sh` crea el superusuario del admin. |
 | `GUNICORN_WORKERS` | Workers de gunicorn en `startup.sh` (por defecto 2). |

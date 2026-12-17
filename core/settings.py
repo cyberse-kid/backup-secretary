@@ -210,6 +210,12 @@ WHATSAPP_RESPONSE_DELAY_SECONDS = config(
 # Si están vacíos, el endpoint rechaza todo.
 WHATSAPP_VERIFY_TOKEN = config('WHATSAPP_VERIFY_TOKEN', default='')
 WHATSAPP_APP_SECRET = config('WHATSAPP_APP_SECRET', default='')
+# Envío de respuestas por la Cloud API. Si faltan, el bot procesa pero no envía.
+WHATSAPP_ACCESS_TOKEN = config('WHATSAPP_ACCESS_TOKEN', default='')
+WHATSAPP_PHONE_NUMBER_ID = config('WHATSAPP_PHONE_NUMBER_ID', default='')
+WHATSAPP_GRAPH_VERSION = config('WHATSAPP_GRAPH_VERSION', default='v23.0')
+# Tenant al que pertenecen los mensajes que llegan por la Cloud API.
+WHATSAPP_TENANT_ID = config('WHATSAPP_TENANT_ID', default='default')
 
 
 

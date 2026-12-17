@@ -1,5 +1,12 @@
 # API de WhatsApp — contrato y anti-duplicados
 
+> Hay dos entradas que usan la misma lógica (`process_whatsapp_message`):
+> la app Android (`POST /api/whatsapp/message/`, abajo) y la **WhatsApp Cloud
+> API de Meta** (`/api/whatsapp/webhook/`). Por la Cloud API, cada texto
+> entrante pasa por los mismos comandos, pausas y anti-duplicados, y la
+> respuesta se envía con la Graph API (`WHATSAPP_ACCESS_TOKEN`,
+> `WHATSAPP_PHONE_NUMBER_ID`). Por ahora solo se responden mensajes de texto.
+
 Endpoint: `POST /api/whatsapp/message/` (requiere JWT con `tenant_id`).
 
 ## Qué manda la app Android

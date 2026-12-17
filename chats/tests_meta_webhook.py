@@ -112,3 +112,83 @@ class MetaWebhookEventTests(SimpleTestCase):
     def test_no_exige_jwt(self, save):
         r = self._post()
         self.assertNotEqual(r.status_code, 401)
+
+
+PROCESS = 'chats.views.meta_webhook.process_whatsapp_message'
+SEND = 'chats.views.meta_webhook.send_text'
+
+
+@override_settings(WHATSAPP_APP_SECRET=SECRET, WHATSAPP_TENANT_ID='t1')
+class MetaWebhookReplyTests(SimpleTestCase):
+    def _post(self, value):
+        payload = {'object': 'whatsapp_business_account',
+                   'entry': [{'changes': [{'value': value}]}]}
+        body = json.dumps(payload).encode()
+        return self.client.post(URL, data=body, content_type='application/json',
+                                HTTP_X_HUB_SIGNATURE_256=_sign(body))
+
+    text_value = {
+        'contacts': [{'wa_id': '56911111111', 'profile': {'name': 'Ana'}}],
+        'messages': [{'from': '56911111111', 'id': 'wamid.1', 'type': 'text',
+                      'text': {'body': 'Hola'}}],
+    }
+
+    @patch(SAVE)
+    @patch(SEND)
+    @patch(PROCESS, return_value={'reply': '¡Hola Ana!'})
+    def test_texto_se_procesa_y_responde(self, process, send, save):
+        r = self._post(self.text_value)
+        self.assertEqual(r.status_code, 200)
+        process.assert_called_once_with('t1', {
+            'contact_phone': '+56911111111', 'contact_name': 'Ana',
+            'message': 'Hola', 'message_id': 'wamid.1',
+        })
+        send.assert_called_once_with('56911111111', '¡Hola Ana!')
+
+    @patch(SAVE)
+    @patch(SEND)
+    @patch(PROCESS, return_value={'reply': '', 'ignored': True})
+    def test_reply_vacio_no_envia(self, process, send, save):
+        self._post(self.text_value)
+        send.assert_not_called()
+
+    @patch(SAVE)
+    @patch(SEND)
+    @patch(PROCESS)
+    def test_status_y_no_texto_se_ignoran(self, process, send, save):
+        self._post({'statuses': [{'id': 'wamid.1', 'status': 'read'}],
+                    'messages': [{'from': '569', 'type': 'image', 'image': {}}]})
+        process.assert_not_called()
+        send.assert_not_called()
+
+    @patch(SAVE)
+    @patch(SEND)
+    @patch(PROCESS, side_effect=RuntimeError('groq caido'))
+    def test_error_al_procesar_responde_200(self, process, send, save):
+        with self.assertLogs('chats.views.meta_webhook', level='ERROR'):
+            r = self._post(self.text_value)
+        self.assertEqual(r.status_code, 200)
+        send.assert_not_called()
+
+
+class SendTextTests(SimpleTestCase):
+    @override_settings(WHATSAPP_ACCESS_TOKEN='tok', WHATSAPP_PHONE_NUMBER_ID='123',
+                       WHATSAPP_GRAPH_VERSION='v23.0')
+    @patch('chats.whatsapp_cloud.requests.post')
+    def test_envia_a_graph_api(self, post):
+        from chats.whatsapp_cloud import send_text
+        post.return_value.status_code = 200
+        self.assertTrue(send_text('56911111111', 'hola'))
+        url = post.call_args.args[0]
+        self.assertEqual(url, 'https://graph.facebook.com/v23.0/123/messages')
+        self.assertEqual(post.call_args.kwargs['headers'],
+                         {'Authorization': 'Bearer tok'})
+        self.assertEqual(post.call_args.kwargs['json']['to'], '56911111111')
+
+    @override_settings(WHATSAPP_ACCESS_TOKEN='', WHATSAPP_PHONE_NUMBER_ID='')
+    @patch('chats.whatsapp_cloud.requests.post')
+    def test_sin_credenciales_no_envia(self, post):
+        from chats.whatsapp_cloud import send_text
+        with self.assertLogs('chats.whatsapp_cloud', level='WARNING'):
+            self.assertFalse(send_text('569', 'hola'))
+        post.assert_not_called()
