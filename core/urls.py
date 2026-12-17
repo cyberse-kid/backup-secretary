@@ -1,6 +1,7 @@
 # core/urls.py
 from django.contrib import admin
 from django.urls import path
+from django.views.generic import TemplateView
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from core.jwt import TenantTokenView
@@ -24,6 +25,9 @@ from chats.views import (
 urlpatterns = [
     # Admin
     path('admin/', admin.site.urls),
+
+    # Política de privacidad pública (la exige Meta para publicar la app)
+    path('privacidad/', TemplateView.as_view(template_name='privacidad.html'), name='privacidad'),
     
     #token
     path("api/token/", TokenObtainPairView.as_view(), name="token_obtain_pair"),

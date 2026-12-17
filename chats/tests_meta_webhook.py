@@ -192,3 +192,10 @@ class SendTextTests(SimpleTestCase):
         with self.assertLogs('chats.whatsapp_cloud', level='WARNING'):
             self.assertFalse(send_text('569', 'hola'))
         post.assert_not_called()
+
+
+class PrivacyPageTests(SimpleTestCase):
+    def test_politica_publica(self):
+        r = self.client.get('/privacidad/')
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'Política de privacidad')
