@@ -86,7 +86,7 @@ class ChatWebhookView(TenantMixin, APIView):
             'text_content': message,
         })
 
-        result = get_response(session_id, message)
+        result = get_response(session_id, message, tenant_id=tenant_id)
         update_bot_response(
             interaction_id,
             result['response'],
@@ -363,6 +363,7 @@ def process_whatsapp_message(tenant_id, data):
         result['is_lead'],
         result.get('wants_call', False),
         result.get('interview_complete', False),
+        handoff=result.get('handoff', False),
     )
 
     # ── Notificaciones según el estado del lead ──────────────────────
@@ -461,7 +462,7 @@ class WhatsAppAudioView(TenantMixin, APIView):
                 },
             })
 
-            result = get_response(session_id, message)
+            result = get_response(session_id, message, tenant_id=tenant_id)
             update_bot_response(
                 interaction_id,
                 result['response'],

@@ -57,7 +57,7 @@ class AudioTranscribeView(TenantMixin, APIView):
                 },
             })
 
-            result = get_response(session_id, message)
+            result = get_response(session_id, message, tenant_id=tenant_id)
             update_bot_response(
                 interaction_id,
                 result['response'],

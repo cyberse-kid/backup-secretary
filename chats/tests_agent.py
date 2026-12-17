@@ -34,7 +34,7 @@ def _run(side_effect, context=CTX, enabled=True, message='hola'):
             patch.object(groq_service, '_build_messages',
                          return_value=[{'role': 'system', 'content': 'x'},
                                        {'role': 'user', 'content': message}]), \
-            patch.object(groq_service, '_agent_enabled', return_value=enabled), \
+            patch.object(groq_service, '_tenant_config', return_value=(enabled, '')), \
             patch.object(agent_tools, 'set_lead_data') as set_lead, \
             patch('chats.services.control.pause_for_command') as pause:
         result = groq_service.get_response('s', message, context)

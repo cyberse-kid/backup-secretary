@@ -2,7 +2,7 @@
 from django.contrib import admin
 from django.urls import path
 from django.views.generic import TemplateView
-from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+from rest_framework_simplejwt.views import TokenRefreshView
 
 from core.jwt import TenantTokenView
 from chats.views import (
@@ -20,6 +20,12 @@ from chats.views import (
     ContactPauseView,
     ContactResumeView,
     MetaWebhookView,
+    DashboardView,
+    ChangePasswordView,
+    AdminClientListView,
+    AdminClientDetailView,
+    AdminClientPasswordView,
+    AdminClientTestChatView,
 )
 
 urlpatterns = [
@@ -29,14 +35,17 @@ urlpatterns = [
     # Política de privacidad pública (la exige Meta para publicar la app)
     path('privacidad/', TemplateView.as_view(template_name='privacidad.html'), name='privacidad'),
     
-    #token
-    path("api/token/", TokenObtainPairView.as_view(), name="token_obtain_pair"),
-    path("api/token/refresh/", TokenRefreshView.as_view(), name="token_refresh"),
-
     # Auth
     path('api/auth/token/',           TenantTokenView.as_view()),
     path('api/auth/token/refresh/',   TokenRefreshView.as_view()),
     path('api/auth/register-device/', RegisterDeviceView.as_view()),
+    path('api/auth/change-password/', ChangePasswordView.as_view()),
+
+    # Administración de clientes (solo staff)
+    path('api/admin/clients/',                           AdminClientListView.as_view()),
+    path('api/admin/clients/<slug:slug>/',               AdminClientDetailView.as_view()),
+    path('api/admin/clients/<slug:slug>/password/',      AdminClientPasswordView.as_view()),
+    path('api/admin/clients/<slug:slug>/test-chat/',     AdminClientTestChatView.as_view()),
 
     # WhatsApp — llamados desde la app Android
     path('api/whatsapp/message/',     WhatsAppMessageView.as_view()),
@@ -51,6 +60,7 @@ urlpatterns = [
     path('api/leads/<str:interaction_id>/status/', LeadStatusView.as_view()),
 
     # Contactos — pausar/reactivar el bot por contacto
+    path('api/dashboard/',         DashboardView.as_view()),
     path('api/contacts/',          ContactListView.as_view()),
     path('api/contacts/pause/',    ContactPauseView.as_view()),
     path('api/contacts/resume/',   ContactResumeView.as_view()),

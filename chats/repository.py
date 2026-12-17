@@ -304,6 +304,7 @@ def update_bot_response(
     is_lead: bool = False,
     wants_call: bool = False,
     interview_complete: bool = False,
+    handoff: bool = False,
 ):
     col(COLLECTION).update_one(
         {'_id': interaction_id},
@@ -312,10 +313,96 @@ def update_bot_response(
             'is_lead':      is_lead,
             'wants_call':   wants_call,
             'interview_complete': interview_complete,
+            'handoff':      handoff,
             'status':       'lead_captured' if is_lead else 'responded',
             'updated_at':   _now(),
         }}
     )
+
+
+LEAD_STATUSES = ('lead_captured', 'contacted', 'in_progress', 'closed', 'lost')
+TZ_NAME = 'America/Santiago'
+
+
+def build_dashboard(days: int, since_local_date, raw: dict, paused_now: int) -> dict:
+    """
+    Arma la respuesta del dashboard desde los conteos crudos (sin Mongo):
+    rellena con 0 los días sin actividad y calcula la conversión.
+    `since_local_date` es el primer día del rango (date en America/Santiago).
+    """
+    msgs = {d['_id']: d['n'] for d in raw.get('daily_messages', [])}
+    leads = {d['_id']: d['n'] for d in raw.get('daily_leads', [])}
+    daily = []
+    for i in range(days):
+        key = (since_local_date + timedelta(days=i)).isoformat()
+        daily.append({'date': key, 'messages': msgs.get(key, 0), 'leads': leads.get(key, 0)})
+
+    by_status = {s: 0 for s in LEAD_STATUSES}
+    for d in raw.get('lead_status', []):
+        if d['_id'] in by_status:
+            by_status[d['_id']] = d['n']
+
+    def count(name):
+        rows = raw.get(name) or []
+        return rows[0]['n'] if rows else 0
+
+    conversations = count('conversations')
+    lead_count = count('leads')
+    return {
+        'days': days,
+        'totals': {
+            'messages': count('messages'),
+            'conversations': conversations,
+            'leads': lead_count,
+            'calls_requested': count('calls'),
+            'handoffs': count('handoffs'),
+            'paused_now': paused_now,
+            'conversion_rate': round(lead_count / conversations, 3) if conversations else 0.0,
+        },
+        'leads_by_status': by_status,
+        'daily': daily,
+    }
+
+
+def dashboard_stats(tenant_id: str, days: int) -> dict:
+    """Métricas del tenant en los últimos `days` días (un solo $facet)."""
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo(TZ_NAME)
+    # Rango = hoy y los days-1 días anteriores (hora de Chile), desde las 00:00 local
+    first_day = datetime.now(tz).date() - timedelta(days=days - 1)
+    since = datetime(first_day.year, first_day.month, first_day.day, tzinfo=tz)
+    day = {'$dateToString': {'format': '%Y-%m-%d', 'date': '$created_at', 'timezone': TZ_NAME}}
+
+    def distinct_sessions(match):
+        return [{'$match': match}, {'$group': {'_id': '$session_id'}}, {'$count': 'n'}]
+
+    pipeline = [
+        {'$match': {'tenant_id': tenant_id, 'created_at': {'$gte': since}}},
+        {'$facet': {
+            'messages':      [{'$count': 'n'}],
+            'conversations': [{'$group': {'_id': '$session_id'}}, {'$count': 'n'}],
+            'leads':         distinct_sessions({'is_lead': True}),
+            'calls':         distinct_sessions({'wants_call': True}),
+            'handoffs':      [{'$match': {'handoff': True}}, {'$count': 'n'}],
+            'daily_messages': [{'$group': {'_id': day, 'n': {'$sum': 1}}}],
+            'daily_leads': [
+                {'$match': {'is_lead': True}},
+                {'$group': {'_id': {'d': day, 's': '$session_id'}}},
+                {'$group': {'_id': '$_id.d', 'n': {'$sum': 1}}},
+            ],
+            # status del documento lead más reciente de cada sesión
+            'lead_status': [
+                {'$match': {'is_lead': True}},
+                {'$sort': {'created_at': -1}},
+                {'$group': {'_id': '$session_id', 'status': {'$first': '$status'}}},
+                {'$group': {'_id': '$status', 'n': {'$sum': 1}}},
+            ],
+        }},
+    ]
+    result = list(col(COLLECTION).aggregate(pipeline, allowDiskUse=True))
+    raw = result[0] if result else {}
+    paused_now = col(PAUSE_COLLECTION).count_documents({'tenant_id': tenant_id})
+    return build_dashboard(days, first_day, raw, paused_now)
 
 
 def set_lead_data(interaction_id: str, data: dict):

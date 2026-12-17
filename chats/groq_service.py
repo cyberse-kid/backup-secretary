@@ -214,30 +214,41 @@ MAX_TOOL_ROUNDS = 3
 FALLBACK_TEXT = "Disculpa, tuve un problema para responder. ¿Me lo puedes repetir?"
 
 
-def _agent_enabled(tenant_id: str) -> bool:
-    """True solo si el tenant existe y tiene el agente activado (plan por cliente)."""
+def _tenant_config(tenant_id: str) -> tuple:
+    """(agent_enabled, system_prompt) del tenant en una sola consulta.
+    Tenant inexistente o error -> (False, '')."""
     try:
         from .models import Tenant
-        value = (
+        row = (
             Tenant.objects.filter(slug=tenant_id)
-            .values_list('agent_enabled', flat=True).first()
+            .values_list('agent_enabled', 'system_prompt').first()
         )
     except Exception as e:
-        logger.warning("No se pudo leer agent_enabled: %s", e)
-        return False
-    return bool(value)  # None (tenant inexistente) -> False
+        logger.warning("No se pudo leer la config del tenant: %s", e)
+        return False, ''
+    if row is None:
+        return False, ''
+    return bool(row[0]), row[1] or ''
 
 
-def _agent_response(messages: list, user_message: str, context: dict) -> dict:
-    """Bucle de tool calling: máx. MAX_TOOL_ROUNDS rondas, la última sin tools."""
+def _agent_enabled(tenant_id: str) -> bool:
+    """True solo si el tenant existe y tiene el agente activado (plan por cliente)."""
+    return _tenant_config(tenant_id)[0]
+
+
+def _agent_response(messages: list, user_message: str, context: dict,
+                    executors: dict = None) -> dict:
+    """Bucle de tool calling: máx. MAX_TOOL_ROUNDS rondas, la última sin tools.
+    `executors` permite sustituir las herramientas (modo prueba sin efectos)."""
     import json
     from .agent_tools import TOOLS, execute_tool
 
-    messages[0] = {'role': 'system', 'content': SYSTEM_PROMPT + AGENT_INSTRUCTIONS}
+    messages[0] = {'role': 'system', 'content': messages[0]['content'] + AGENT_INSTRUCTIONS}
     model_name = getattr(settings, 'GROQ_MODEL', 'openai/gpt-oss-120b')
     flags = {'is_lead': False, 'wants_call': False,
              'interview_complete': False, 'handoff': False}
     text = ''
+    trace = []  # traza de herramientas ejecutadas
 
     for ronda in range(MAX_TOOL_ROUNDS):
         kwargs = {}
@@ -279,7 +290,8 @@ def _agent_response(messages: list, user_message: str, context: dict) -> dict:
                 args = json.loads(tc.function.arguments or '{}')
             except ValueError:
                 args = None
-            result = execute_tool(tc.function.name, args, context)
+            result = execute_tool(tc.function.name, args, context, executors)
+            trace.append({'name': tc.function.name, 'arguments': args, 'result': result})
             for key in flags:
                 if result.get(key) is True:
                     flags[key] = True
@@ -290,27 +302,46 @@ def _agent_response(messages: list, user_message: str, context: dict) -> dict:
             })
         text = ''  # el texto previo a las tools se descarta; se espera uno nuevo
 
-    return {'response': text or FALLBACK_TEXT, **flags}
+    return {'response': text or FALLBACK_TEXT, **flags, 'tool_calls': trace, 'mode': 'agente'}
 
 
-def get_response(session_id: str, user_message: str, context: dict = None) -> dict:
+def run_bot(tenant_id: str, history: list, user_message: str, context: dict = None,
+            executors: dict = None, tenant_config: tuple = None) -> dict:
+    """
+    Arma [system del tenant, *history, user] y decide agente/chatbot.
+    `history`: mensajes {'role','content'} ya filtrados. Agente solo si hay
+    `context` y el tenant lo tiene activo. `tenant_config` evita releer la BD.
+    """
+    enabled, prompt = tenant_config if tenant_config is not None else _tenant_config(tenant_id)
+    messages = [
+        {'role': 'system', 'content': prompt.strip() or SYSTEM_PROMPT},
+        *history,
+        {'role': 'user', 'content': user_message},
+    ]
+
+    if context and enabled:
+        try:
+            return _agent_response(list(messages), user_message, context, executors)
+        except Exception as e:
+            logger.warning("Falló el modo agente, uso chatbot: %s", e)
+
+    result = _chatbot_response(messages, user_message)
+    result.update(handoff=False, tool_calls=[], mode='basico')
+    return result
+
+
+def get_response(session_id: str, user_message: str, context: dict = None,
+                 tenant_id: str = None) -> dict:
     """
     Llama a Groq con el historial de sesión.
     Retorna la respuesta y flags de estado del lead.
     Con `context` (tenant_id, contact_phone, contact_name, interaction_id,
     session_id) y el agente activo del tenant, usa tool calling; si no, chatbot.
+    El prompt es el del tenant (`tenant_id` o el de `context`).
     """
     messages = _build_messages(session_id, user_message)
-
-    if context and _agent_enabled(context.get('tenant_id', '')):
-        try:
-            return _agent_response(list(messages), user_message, context)
-        except Exception as e:
-            logger.warning("Falló el modo agente, uso chatbot: %s", e)
-
-    result = _chatbot_response(messages, user_message)
-    result['handoff'] = False
-    return result
+    tenant_id = tenant_id or (context or {}).get('tenant_id', '')
+    return run_bot(tenant_id, messages[1:-1], user_message, context)
 
 
 def _chatbot_response(messages: list, user_message: str) -> dict:

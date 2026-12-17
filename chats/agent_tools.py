@@ -4,6 +4,7 @@
 # pequeño; nunca lanza. Los flags is_lead/wants_call/interview_complete/handoff
 # que devuelven los usa groq_service para armar el resultado final.
 import logging
+from functools import partial
 
 from .repository import set_lead_data
 
@@ -79,7 +80,7 @@ TOOLS = [
 ]
 
 
-def _registrar_lead(ctx, args):
+def _registrar_lead(ctx, args, dry=False):
     rubro = str(args.get('rubro') or '').strip()
     if not rubro:
         return {'error': 'rubro es requerido'}
@@ -95,7 +96,8 @@ def _registrar_lead(ctx, args):
         'presupuesto': str(args.get('presupuesto') or '').strip(),
         'preferencia_contacto': pref,
     }
-    set_lead_data(ctx['interaction_id'], data)
+    if not dry:
+        set_lead_data(ctx['interaction_id'], data)
     faltan = [f for f in LEAD_FIELDS if not data[f]]
     return {
         'ok': True,
@@ -109,15 +111,16 @@ def _solicitar_llamada(ctx, args):
     return {'ok': True, 'is_lead': True, 'wants_call': True}
 
 
-def _derivar_a_humano(ctx, args):
+def _derivar_a_humano(ctx, args, dry=False):
     # Mismo camino que #stop: pausa las claves que revisa _is_contact_paused
     # (teléfono, o nombre/LID cuando la app no manda teléfono).
-    from .services.control import _contact_key, _display_phone, pause_for_command
-    phone = ctx.get('contact_phone', '')
-    name = ctx.get('contact_name', '')
-    pause_for_command(
-        ctx['tenant_id'], _contact_key(phone), _display_phone(phone), phone, name
-    )
+    if not dry:
+        from .services.control import _contact_key, _display_phone, pause_for_command
+        phone = ctx.get('contact_phone', '')
+        name = ctx.get('contact_name', '')
+        pause_for_command(
+            ctx['tenant_id'], _contact_key(phone), _display_phone(phone), phone, name
+        )
     return {'ok': True, 'handoff': True, 'is_lead': True}
 
 
@@ -145,9 +148,17 @@ EXECUTORS = {
 }
 
 
-def execute_tool(name, args, context) -> dict:
+# Modo prueba: no escriben Mongo ni pausan; consultar_info_negocio sí lee.
+DRY_EXECUTORS = {
+    **EXECUTORS,
+    'registrar_lead': partial(_registrar_lead, dry=True),
+    'derivar_a_humano': partial(_derivar_a_humano, dry=True),
+}
+
+
+def execute_tool(name, args, context, executors=None) -> dict:
     """Ejecuta una herramienta por nombre. Nunca lanza."""
-    fn = EXECUTORS.get(name)
+    fn = (executors or EXECUTORS).get(name)
     if fn is None:
         return {'error': f'herramienta desconocida: {name}'}
     if not isinstance(args, dict):

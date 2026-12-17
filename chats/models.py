@@ -15,6 +15,10 @@ class Tenant(models.Model):
         'información del negocio', blank=True, default='',
         help_text='Servicios, precios, horarios y preguntas frecuentes que el agente consulta para responder.',
     )
+    system_prompt = models.TextField(
+        'prompt del chatbot', blank=True, default='',
+        help_text='Instrucciones del chatbot de este cliente. Vacío = prompt base.',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

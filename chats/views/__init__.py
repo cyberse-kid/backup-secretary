@@ -40,6 +40,13 @@ from ..services.control import (
     _CONTROL_COMMAND_RE,
 )
 from .base import TenantMixin
+from .account import ChangePasswordView
+from .admin_clients import (
+    AdminClientListView,
+    AdminClientDetailView,
+    AdminClientPasswordView,
+    AdminClientTestChatView,
+)
 from .audio import (
     AudioTranscribeView,
 )
@@ -47,6 +54,9 @@ from .contacts import (
     ContactListView,
     ContactPauseView,
     ContactResumeView,
+)
+from .dashboard import (
+    DashboardView,
 )
 from .devices import (
     RegisterDeviceView,
