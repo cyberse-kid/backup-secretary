@@ -318,6 +318,14 @@ def update_bot_response(
     )
 
 
+def set_lead_data(interaction_id: str, data: dict):
+    """Guarda los datos del lead que reunió el agente y marca la interacción."""
+    col(COLLECTION).update_one(
+        {'_id': interaction_id},
+        {'$set': {'lead_data': data, 'is_lead': True, 'updated_at': _now()}}
+    )
+
+
 def update_transcription(interaction_id: str, text: str, confidence: float):
     col(COLLECTION).update_one(
         {'_id': interaction_id},

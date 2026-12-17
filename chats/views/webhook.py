@@ -350,7 +350,13 @@ def process_whatsapp_message(tenant_id, data):
         existing = get_interaction(interaction_id) or {}
         return _duplicate_payload(existing)
 
-    result = get_response(session_id, message)
+    result = get_response(session_id, message, context={
+        'tenant_id':      tenant_id,
+        'contact_phone':  contact_phone,
+        'contact_name':   contact_name,
+        'interaction_id': interaction_id,
+        'session_id':     session_id,
+    })
     update_bot_response(
         interaction_id,
         result['response'],
@@ -360,7 +366,15 @@ def process_whatsapp_message(tenant_id, data):
     )
 
     # ── Notificaciones según el estado del lead ──────────────────────
-    if result['is_lead']:
+    handoff = result.get('handoff', False)
+    if handoff:
+        from notifications.fcm_service import notify_new_lead
+        notify_new_lead(
+            tenant_id, interaction_id, contact_name, message,
+            title="Cliente pide hablar con una persona",
+            push_type='handoff',
+        )
+    elif result['is_lead']:
         from notifications.fcm_service import notify_new_lead
         notify_new_lead(tenant_id, interaction_id, contact_name, message)
 
@@ -369,6 +383,7 @@ def process_whatsapp_message(tenant_id, data):
         'is_lead':            result['is_lead'],
         'wants_call':         result['wants_call'],
         'interview_complete': result['interview_complete'],
+        'handoff':            handoff,
         'interaction_id':     interaction_id,
     }
 

@@ -7,6 +7,14 @@ class Tenant(models.Model):
     name       = models.CharField(max_length=200)
     slug       = models.SlugField(unique=True)
     is_active  = models.BooleanField(default=True)
+    agent_enabled = models.BooleanField(
+        'agente de IA activado', default=False,
+        help_text='Plan agente: actívalo solo para clientes que lo contrataron. Apagado = chatbot básico.',
+    )
+    business_info = models.TextField(
+        'información del negocio', blank=True, default='',
+        help_text='Servicios, precios, horarios y preguntas frecuentes que el agente consulta para responder.',
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

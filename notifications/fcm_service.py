@@ -48,7 +48,8 @@ def send_push(device_token: str, title: str, body: str, data: dict = None) -> st
         raise
 
 
-def notify_new_lead(tenant_id: str, interaction_id: str, sender_name: str, message: str):
+def notify_new_lead(tenant_id: str, interaction_id: str, sender_name: str, message: str,
+                    title: str = "Nuevo lead capturado", push_type: str = 'new_lead'):
     if not _init_firebase():
         return
 
@@ -63,11 +64,11 @@ def notify_new_lead(tenant_id: str, interaction_id: str, sender_name: str, messa
         try:
             send_push(
                 device_token=token,
-                title="Nuevo lead capturado",
+                title=title,
                 body=f"{sender_name or 'Cliente'}: {message[:80]}",
                 data={
                     'interaction_id': interaction_id,
-                    'type':           'new_lead',
+                    'type':           push_type,
                     'tenant_id':      tenant_id,
                 }
             )

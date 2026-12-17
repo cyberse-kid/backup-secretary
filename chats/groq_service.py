@@ -195,12 +195,125 @@ def interview_complete(bot_response: str) -> bool:
     return any(kw in response_lower for kw in INTERVIEW_COMPLETE_KEYWORDS)
 
 
-def get_response(session_id: str, user_message: str) -> dict:
+AGENT_INSTRUCTIONS = """
+
+HERRAMIENTAS (modo agente)
+- registrar_lead: llámala apenas tengas datos del cliente y vuelve a llamarla,
+  con todos los datos acumulados, cada vez que tengas más.
+- solicitar_llamada: si el cliente pide una llamada.
+- derivar_a_humano: si pide hablar con una persona, está molesto o el tema
+  escapa de lo que puedes resolver. Después avísale que una persona lo
+  contactará.
+- consultar_info_negocio: úsala ANTES de dar precios, servicios u horarios del
+  negocio. Nunca inventes precios; si no hay información, dilo y ofrece derivar.
+- Nunca menciones las herramientas al cliente. Responde siempre con un mensaje
+  de texto breve al final.
+"""
+
+MAX_TOOL_ROUNDS = 3
+FALLBACK_TEXT = "Disculpa, tuve un problema para responder. ¿Me lo puedes repetir?"
+
+
+def _agent_enabled(tenant_id: str) -> bool:
+    """True solo si el tenant existe y tiene el agente activado (plan por cliente)."""
+    try:
+        from .models import Tenant
+        value = (
+            Tenant.objects.filter(slug=tenant_id)
+            .values_list('agent_enabled', flat=True).first()
+        )
+    except Exception as e:
+        logger.warning("No se pudo leer agent_enabled: %s", e)
+        return False
+    return bool(value)  # None (tenant inexistente) -> False
+
+
+def _agent_response(messages: list, user_message: str, context: dict) -> dict:
+    """Bucle de tool calling: máx. MAX_TOOL_ROUNDS rondas, la última sin tools."""
+    import json
+    from .agent_tools import TOOLS, execute_tool
+
+    messages[0] = {'role': 'system', 'content': SYSTEM_PROMPT + AGENT_INSTRUCTIONS}
+    model_name = getattr(settings, 'GROQ_MODEL', 'openai/gpt-oss-120b')
+    flags = {'is_lead': False, 'wants_call': False,
+             'interview_complete': False, 'handoff': False}
+    text = ''
+
+    for ronda in range(MAX_TOOL_ROUNDS):
+        kwargs = {}
+        if ronda < MAX_TOOL_ROUNDS - 1:
+            kwargs = {'tools': TOOLS, 'tool_choice': 'auto'}
+        try:
+            completion = _client.chat.completions.create(
+                model=model_name,
+                messages=messages,
+                max_tokens=800,
+                temperature=0.8,
+                **kwargs,
+            )
+        except Exception as e:
+            if ronda == 0:
+                raise  # nada ejecutado: get_response cae al chatbot
+            # Ya se ejecutaron herramientas (p. ej. pausa): conserva sus flags.
+            logger.warning("Groq falló en la ronda %s del agente: %s", ronda + 1, e)
+            text = ''
+            break
+        msg = completion.choices[0].message
+        text = (msg.content or '').strip()
+        tool_calls = getattr(msg, 'tool_calls', None) if kwargs else None
+        if not tool_calls:
+            break
+
+        messages.append({
+            'role': 'assistant',
+            'content': msg.content or '',
+            'tool_calls': [
+                {'id': tc.id, 'type': 'function',
+                 'function': {'name': tc.function.name,
+                              'arguments': tc.function.arguments}}
+                for tc in tool_calls
+            ],
+        })
+        for tc in tool_calls:
+            try:
+                args = json.loads(tc.function.arguments or '{}')
+            except ValueError:
+                args = None
+            result = execute_tool(tc.function.name, args, context)
+            for key in flags:
+                if result.get(key) is True:
+                    flags[key] = True
+            messages.append({
+                'role': 'tool',
+                'tool_call_id': tc.id,
+                'content': json.dumps(result, ensure_ascii=False),
+            })
+        text = ''  # el texto previo a las tools se descarta; se espera uno nuevo
+
+    return {'response': text or FALLBACK_TEXT, **flags}
+
+
+def get_response(session_id: str, user_message: str, context: dict = None) -> dict:
     """
     Llama a Groq con el historial de sesión.
     Retorna la respuesta y flags de estado del lead.
+    Con `context` (tenant_id, contact_phone, contact_name, interaction_id,
+    session_id) y el agente activo del tenant, usa tool calling; si no, chatbot.
     """
     messages = _build_messages(session_id, user_message)
+
+    if context and _agent_enabled(context.get('tenant_id', '')):
+        try:
+            return _agent_response(list(messages), user_message, context)
+        except Exception as e:
+            logger.warning("Falló el modo agente, uso chatbot: %s", e)
+
+    result = _chatbot_response(messages, user_message)
+    result['handoff'] = False
+    return result
+
+
+def _chatbot_response(messages: list, user_message: str) -> dict:
 
     model_name = getattr(settings, 'GROQ_MODEL', 'openai/gpt-oss-120b')
     try:
