@@ -74,3 +74,13 @@ class JsonFormatterTests(SimpleTestCase):
         data = json.loads(stream.getvalue())
         self.assertIsNone(data['request_id'])
         self.assertIn('ZeroDivisionError', data['exc'])
+
+
+class AzureWarmupMiddlewareTests(SimpleTestCase):
+    def test_sonda_con_host_interno_responde_200(self):
+        resp = self.client.get('/robots933456.txt', HTTP_HOST='169.254.129.2:8000')
+        self.assertEqual(resp.status_code, 200)
+
+    def test_otro_path_con_host_interno_sigue_rechazado(self):
+        resp = self.client.get('/privacidad/', HTTP_HOST='169.254.129.2:8000')
+        self.assertEqual(resp.status_code, 400)

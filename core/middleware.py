@@ -3,12 +3,33 @@ import re
 import time
 import uuid
 
+from django.http import HttpResponse
+
 from core.logging import request_id_var
 
 logger = logging.getLogger('request')
 
 REQUEST_ID_HEADER = 'X-Request-ID'
 _VALID_ID = re.compile(r'^[A-Za-z0-9-]{1,64}$')
+
+
+AZURE_WARMUP_PATH = '/robots933456.txt'
+
+
+class AzureWarmupMiddleware:
+    """
+    Azure App Service sondea la app en /robots933456.txt con un Host interno
+    (169.254.x.x) que no está en ALLOWED_HOSTS. Se responde 200 antes de que
+    Django valide el Host, para no llenar el log de errores DisallowedHost.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.path == AZURE_WARMUP_PATH:
+            return HttpResponse('', content_type='text/plain')
+        return self.get_response(request)
 
 
 class RequestIdMiddleware:

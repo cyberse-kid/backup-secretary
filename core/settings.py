@@ -73,6 +73,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'core.middleware.AzureWarmupMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'core.middleware.RequestIdMiddleware',
     'whitenoise.middleware.WhiteNoiseMiddleware',
