@@ -175,7 +175,8 @@ class AdminClientTestChatView(_StaffView):
                    'session_id': f'{slug}_test'}
         try:
             r = run_bot(slug, history, message.strip(), context, DRY_EXECUTORS,
-                        tenant_config=(tenant.agent_enabled, tenant.system_prompt))
+                        tenant_config=(tenant.agent_enabled, tenant.system_prompt,
+                                      tenant.business_info))
         except Exception as e:
             logger.warning("Fallo el chat de prueba: %s", e)
             return Response({'detail': 'El modelo no respondió, intenta de nuevo'}, status=502)

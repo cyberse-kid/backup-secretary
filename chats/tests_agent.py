@@ -34,7 +34,7 @@ def _run(side_effect, context=CTX, enabled=True, message='hola'):
             patch.object(groq_service, '_build_messages',
                          return_value=[{'role': 'system', 'content': 'x'},
                                        {'role': 'user', 'content': message}]), \
-            patch.object(groq_service, '_tenant_config', return_value=(enabled, '')), \
+            patch.object(groq_service, '_tenant_config', return_value=(enabled, '', '')), \
             patch.object(agent_tools, 'set_lead_data') as set_lead, \
             patch('chats.services.control.pause_for_command') as pause:
         result = groq_service.get_response('s', message, context)
@@ -180,3 +180,28 @@ class WebhookHandoffTests(SimpleTestCase):
         self.assertEqual(notify.call_args.kwargs['title'],
                          'Cliente pide hablar con una persona')
         self.assertEqual(gr.call_args.kwargs['context']['tenant_id'], 't1')
+
+
+class BusinessInfoYRespuestaVaciaTests(SimpleTestCase):
+    def _run_bot(self, config):
+        client = MagicMock()
+        client.chat.completions.create.return_value = _completion('ok')
+        with patch.object(groq_service, '_client', client):
+            groq_service.run_bot('t', [], 'hola', tenant_config=config)
+        return client.chat.completions.create.call_args.kwargs['messages'][0]['content']
+
+    def test_business_info_va_en_el_system(self):
+        system = self._run_bot((False, '', 'Carta: Latte $3.000'))
+        self.assertIn('Latte $3.000', system)
+
+    def test_sin_business_info_system_intacto(self):
+        self.assertEqual(self._run_bot((False, '', '')), groq_service.SYSTEM_PROMPT)
+
+    def test_contenido_vacio_o_none_usa_fallback(self):
+        for content in (None, ''):
+            client = MagicMock()
+            client.chat.completions.create.return_value = _completion(content)
+            with patch.object(groq_service, '_client', client):
+                result = groq_service._chatbot_response(
+                    [{'role': 'user', 'content': 'hola'}], 'hola')
+            self.assertEqual(result['response'], groq_service.FALLBACK_TEXT)

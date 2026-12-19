@@ -215,20 +215,20 @@ FALLBACK_TEXT = "Disculpa, tuve un problema para responder. ¿Me lo puedes repet
 
 
 def _tenant_config(tenant_id: str) -> tuple:
-    """(agent_enabled, system_prompt) del tenant en una sola consulta.
-    Tenant inexistente o error -> (False, '')."""
+    """(agent_enabled, system_prompt, business_info) del tenant en una sola consulta.
+    Tenant inexistente o error -> (False, '', '')."""
     try:
         from .models import Tenant
         row = (
             Tenant.objects.filter(slug=tenant_id)
-            .values_list('agent_enabled', 'system_prompt').first()
+            .values_list('agent_enabled', 'system_prompt', 'business_info').first()
         )
     except Exception as e:
         logger.warning("No se pudo leer la config del tenant: %s", e)
-        return False, ''
+        return False, '', ''
     if row is None:
-        return False, ''
-    return bool(row[0]), row[1] or ''
+        return False, '', ''
+    return bool(row[0]), row[1] or '', row[2] or ''
 
 
 def _agent_enabled(tenant_id: str) -> bool:
@@ -312,9 +312,14 @@ def run_bot(tenant_id: str, history: list, user_message: str, context: dict = No
     `history`: mensajes {'role','content'} ya filtrados. Agente solo si hay
     `context` y el tenant lo tiene activo. `tenant_config` evita releer la BD.
     """
-    enabled, prompt = tenant_config if tenant_config is not None else _tenant_config(tenant_id)
+    enabled, prompt, business_info = (
+        tenant_config if tenant_config is not None else _tenant_config(tenant_id))
+    system = prompt.strip() or SYSTEM_PROMPT
+    if (business_info or '').strip():
+        system += ("\n\nINFORMACIÓN DEL NEGOCIO (usa solo estos datos para precios, productos, "
+                   "horarios y servicios; no inventes):\n" + business_info)
     messages = [
-        {'role': 'system', 'content': prompt.strip() or SYSTEM_PROMPT},
+        {'role': 'system', 'content': system},
         *history,
         {'role': 'user', 'content': user_message},
     ]
@@ -347,11 +352,12 @@ def get_response(session_id: str, user_message: str, context: dict = None,
 def _chatbot_response(messages: list, user_message: str) -> dict:
 
     model_name = getattr(settings, 'GROQ_MODEL', 'openai/gpt-oss-120b')
+    # max_tokens alto: el modelo razona y puede agotar el presupuesto dejando content vacío
     try:
         completion = _client.chat.completions.create(
             model=model_name,
             messages=messages,
-            max_tokens=400,
+            max_tokens=1000,
             temperature=0.8,
             frequency_penalty=0.3,
         )
@@ -362,14 +368,14 @@ def _chatbot_response(messages: list, user_message: str) -> dict:
             completion = _client.chat.completions.create(
                 model='openai/gpt-oss-120b',
                 messages=messages,
-                max_tokens=400,
+                max_tokens=1000,
                 temperature=0.8,
                 frequency_penalty=0.3,
             )
         else:
             raise
 
-    response_text = completion.choices[0].message.content.strip()
+    response_text = (completion.choices[0].message.content or '').strip() or FALLBACK_TEXT
 
     lead_detected      = is_lead(user_message) or is_lead(response_text)
     call_requested     = wants_call(user_message)

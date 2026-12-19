@@ -153,7 +153,7 @@ def _completion(content=None, tool_calls=None):
 
 class TestChatTests(SimpleTestCase):
     def _tenant(self, prompt=''):
-        return SimpleNamespace(slug='acme', agent_enabled=True, system_prompt=prompt)
+        return SimpleNamespace(slug='acme', agent_enabled=True, system_prompt=prompt, business_info='')
 
     def test_sin_efectos_y_con_traza(self):
         client = MagicMock()
@@ -193,7 +193,7 @@ class TenantPromptTests(SimpleTestCase):
         client = MagicMock()
         client.chat.completions.create.return_value = _completion('ok')
         with patch.object(groq_service, '_client', client):
-            groq_service.run_bot('t', [], 'hola', tenant_config=(False, prompt))
+            groq_service.run_bot('t', [], 'hola', tenant_config=(False, prompt, ''))
         return client.chat.completions.create.call_args.kwargs['messages'][0]['content']
 
     def test_usa_prompt_del_tenant(self):
