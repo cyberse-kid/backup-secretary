@@ -9,7 +9,7 @@ from .models import Tenant, Vendedor, DeviceToken
 
 @admin.register(Tenant)
 class TenantAdmin(admin.ModelAdmin):
-    list_display = ('name', 'slug', 'is_active', 'agent_enabled', 'created_at')
+    list_display = ('name', 'slug', 'is_active', 'agent_enabled', 'whatsapp_phone_number_id', 'created_at')
     list_filter = ('is_active', 'agent_enabled')
     search_fields = ('name', 'slug')
 

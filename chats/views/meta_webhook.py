@@ -9,6 +9,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from ..models import Tenant
 from ..repository import save_webhook_event
 from ..whatsapp_cloud import send_text
 from .webhook import process_whatsapp_message
@@ -27,22 +28,32 @@ def _incoming_texts(payload):
                 c.get('wa_id'): (c.get('profile') or {}).get('name', '')
                 for c in value.get('contacts') or [] if isinstance(c, dict)
             }
+            metadata = value.get('metadata')
+            phone_number_id = str((metadata or {}).get('phone_number_id') or '') if isinstance(metadata, dict) else ''
             for m in value.get('messages') or []:
                 if not isinstance(m, dict) or m.get('type') != 'text':
                     continue
                 wa_id = str(m.get('from') or '')
                 body = str((m.get('text') or {}).get('body') or '')
                 if wa_id and body:
-                    yield wa_id, names.get(wa_id, ''), body, str(m.get('id') or '')
+                    yield wa_id, names.get(wa_id, ''), body, str(m.get('id') or ''), phone_number_id
 
 
 def _reply_to_incoming(payload):
     # shortcut: responde en línea (Groq + envío) antes del 200; si Meta empieza
     # a reintentar por demora, pasar esto a una cola/tarea en segundo plano.
     # Los reintentos igual se cortan por wamid en process_whatsapp_message.
-    for wa_id, name, body, wamid in _incoming_texts(payload):
+    for wa_id, name, body, wamid, phone_number_id in _incoming_texts(payload):
         try:
-            result = process_whatsapp_message(settings.WHATSAPP_TENANT_ID, {
+            tenant_id = settings.WHATSAPP_TENANT_ID
+            tenant = (Tenant.objects.filter(whatsapp_phone_number_id=phone_number_id).first()
+                      if phone_number_id else None)
+            if tenant:
+                if not tenant.is_active:
+                    logger.info('Meta webhook: cliente inactivo, mensaje ignorado')
+                    continue
+                tenant_id = tenant.slug
+            result = process_whatsapp_message(tenant_id, {
                 'contact_phone': f'+{wa_id}',
                 'contact_name':  name,
                 'message':       body,
@@ -50,7 +61,7 @@ def _reply_to_incoming(payload):
             })
             reply = result.get('reply')
             if reply:
-                send_text(wa_id, reply)
+                send_text(wa_id, reply, phone_number_id=phone_number_id or None)
         except Exception:
             logger.exception('Meta webhook: no se pudo responder un mensaje')
 

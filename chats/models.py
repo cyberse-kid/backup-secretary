@@ -19,6 +19,9 @@ class Tenant(models.Model):
         'prompt del chatbot', blank=True, default='',
         help_text='Instrucciones del chatbot de este cliente. Vacío = prompt base.',
     )
+    whatsapp_phone_number_id = models.CharField(
+        'Phone Number ID de WhatsApp', max_length=32, blank=True, default='', db_index=True,
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

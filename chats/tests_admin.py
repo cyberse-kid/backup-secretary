@@ -66,7 +66,8 @@ class PermissionTests(SimpleTestCase):
 class CreateClientTests(SimpleTestCase):
     def test_crear_cliente(self):
         tenant = SimpleNamespace(slug='acme', name='Acme', is_active=True, agent_enabled=True,
-                                 business_info='', system_prompt='', vendedores=MagicMock())
+                                 business_info='', system_prompt='', whatsapp_phone_number_id='',
+                                 vendedores=MagicMock())
         tenant.vendedores.all.return_value = [_vendedor(tenant, 'acme_user')]
         with patch.object(clients_service, 'Tenant') as T, patch.object(clients_service, 'User') as U, \
                 patch.object(clients_service, 'Vendedor') as V, patch.object(clients_service, 'transaction'), \
@@ -113,6 +114,33 @@ class ChangePasswordTests(SimpleTestCase):
                          data={'current_password': 'x', 'new_password': 'Xk9#mQ2vLp7wZr'})
         self.assertEqual(response.status_code, 200)
         user.set_password.assert_called_once_with('Xk9#mQ2vLp7wZr')
+
+
+class PhoneNumberIdTests(SimpleTestCase):
+    def _patch(self, data, duplicado=False):
+        tenant = MagicMock(slug='acme', created_at=MagicMock(), whatsapp_phone_number_id='')
+        tenant.vendedores.all.return_value = []
+        with patch.object(admin_clients, '_get_tenant', return_value=tenant), \
+                patch.object(clients_service, 'Tenant') as T:
+            T.objects.filter.return_value.exclude.return_value.exists.return_value = duplicado
+            response = _call(admin_clients.AdminClientDetailView, STAFF, 'patch', data=data, slug='acme')
+        return response, tenant
+
+    def test_no_numerico_400(self):
+        response, tenant = self._patch({'whatsapp_phone_number_id': '12ab'})
+        self.assertEqual(response.status_code, 400)
+        tenant.save.assert_not_called()
+
+    def test_duplicado_400(self):
+        response, _ = self._patch({'whatsapp_phone_number_id': '123'}, duplicado=True)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data['detail'], 'Ese número ya está asignado a otro cliente')
+
+    def test_valido_se_guarda_y_se_devuelve(self):
+        response, tenant = self._patch({'whatsapp_phone_number_id': '123456'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['whatsapp_phone_number_id'], '123456')
+        tenant.save.assert_called_once_with(update_fields=['whatsapp_phone_number_id'])
 
 
 def _tool_call(name, args):

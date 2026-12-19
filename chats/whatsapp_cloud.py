@@ -7,10 +7,11 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 
-def send_text(to: str, body: str) -> bool:
+def send_text(to: str, body: str, phone_number_id: str | None = None) -> bool:
     """Envía un texto por la WhatsApp Cloud API. `to` es el wa_id del cliente."""
+    # shortcut: un solo token (usuario del sistema del portafolio del admin) para todos los números; con Embedded Signup cada cliente necesitará su propio token.
     token = settings.WHATSAPP_ACCESS_TOKEN
-    phone_number_id = settings.WHATSAPP_PHONE_NUMBER_ID
+    phone_number_id = phone_number_id or settings.WHATSAPP_PHONE_NUMBER_ID
     if not token or not phone_number_id:
         logger.warning('WhatsApp Cloud: faltan WHATSAPP_ACCESS_TOKEN o WHATSAPP_PHONE_NUMBER_ID')
         return False

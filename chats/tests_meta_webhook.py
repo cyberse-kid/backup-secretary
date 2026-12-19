@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.test import SimpleTestCase, override_settings
@@ -143,7 +144,37 @@ class MetaWebhookReplyTests(SimpleTestCase):
             'contact_phone': '+56911111111', 'contact_name': 'Ana',
             'message': 'Hola', 'message_id': 'wamid.1',
         })
-        send.assert_called_once_with('56911111111', '¡Hola Ana!')
+        send.assert_called_once_with('56911111111', '¡Hola Ana!', phone_number_id=None)
+
+    def _con_numero(self, tenant):
+        value = {**self.text_value, 'metadata': {'phone_number_id': '999'}}
+        with patch('chats.views.meta_webhook.Tenant') as T:
+            T.objects.filter.return_value.first.return_value = tenant
+            self._post(value)
+
+    @patch(SAVE)
+    @patch(SEND)
+    @patch(PROCESS, return_value={'reply': 'ok'})
+    def test_numero_con_tenant_activo(self, process, send, save):
+        self._con_numero(SimpleNamespace(slug='acme', is_active=True))
+        self.assertEqual(process.call_args.args[0], 'acme')
+        send.assert_called_once_with('56911111111', 'ok', phone_number_id='999')
+
+    @patch(SAVE)
+    @patch(SEND)
+    @patch(PROCESS, return_value={'reply': 'ok'})
+    def test_numero_sin_tenant_usa_default(self, process, send, save):
+        self._con_numero(None)
+        self.assertEqual(process.call_args.args[0], 't1')
+        send.assert_called_once_with('56911111111', 'ok', phone_number_id='999')
+
+    @patch(SAVE)
+    @patch(SEND)
+    @patch(PROCESS)
+    def test_numero_con_tenant_inactivo_ignora(self, process, send, save):
+        self._con_numero(SimpleNamespace(slug='acme', is_active=False))
+        process.assert_not_called()
+        send.assert_not_called()
 
     @patch(SAVE)
     @patch(SEND)
@@ -184,6 +215,15 @@ class SendTextTests(SimpleTestCase):
         self.assertEqual(post.call_args.kwargs['headers'],
                          {'Authorization': 'Bearer tok'})
         self.assertEqual(post.call_args.kwargs['json']['to'], '56911111111')
+
+    @override_settings(WHATSAPP_ACCESS_TOKEN='tok', WHATSAPP_PHONE_NUMBER_ID='123',
+                       WHATSAPP_GRAPH_VERSION='v23.0')
+    @patch('chats.whatsapp_cloud.requests.post')
+    def test_usa_phone_number_id_explicito(self, post):
+        from chats.whatsapp_cloud import send_text
+        post.return_value.status_code = 200
+        self.assertTrue(send_text('569', 'hola', phone_number_id='777'))
+        self.assertEqual(post.call_args.args[0], 'https://graph.facebook.com/v23.0/777/messages')
 
     @override_settings(WHATSAPP_ACCESS_TOKEN='', WHATSAPP_PHONE_NUMBER_ID='')
     @patch('chats.whatsapp_cloud.requests.post')

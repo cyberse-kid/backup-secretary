@@ -11,7 +11,7 @@ from core.permissions import IsStaffUser
 from ..agent_tools import DRY_EXECUTORS
 from ..groq_service import SYSTEM_PROMPT, run_bot
 from ..models import Tenant, Vendedor
-from ..services.clients import create_client_account, password_error
+from ..services.clients import create_client_account, password_error, phone_number_id_error
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +28,7 @@ def _summary(t):
     return {
         'slug': t.slug, 'name': t.name, 'is_active': t.is_active,
         'agent_enabled': t.agent_enabled, 'users': _usernames(t),
+        'whatsapp_phone_number_id': t.whatsapp_phone_number_id,
         'created_at': t.created_at.isoformat(),
     }
 
@@ -37,6 +38,7 @@ def _detail(t):
         'slug': t.slug, 'name': t.name, 'is_active': t.is_active,
         'agent_enabled': t.agent_enabled, 'business_info': t.business_info,
         'system_prompt': t.system_prompt, 'default_prompt': SYSTEM_PROMPT,
+        'whatsapp_phone_number_id': t.whatsapp_phone_number_id,
         'users': _usernames(t),
     }
 
@@ -69,6 +71,7 @@ class AdminClientListView(_StaffView):
                 agent_enabled=d.get('agent_enabled') is True,
                 business_info=d.get('business_info') or '',
                 system_prompt=d.get('system_prompt') or '',
+                whatsapp_phone_number_id=d.get('whatsapp_phone_number_id') or '',
             )
         except ValueError as e:
             return Response({'detail': str(e)}, status=400)
@@ -77,7 +80,7 @@ class AdminClientListView(_StaffView):
 
 # campo -> tipo esperado
 _EDITABLE = {'name': str, 'is_active': bool, 'agent_enabled': bool,
-             'business_info': str, 'system_prompt': str}
+             'business_info': str, 'system_prompt': str, 'whatsapp_phone_number_id': str}
 
 
 class AdminClientDetailView(_StaffView):
@@ -95,6 +98,11 @@ class AdminClientDetailView(_StaffView):
                 value = request.data[field]
                 if not isinstance(value, typ) or (field == 'name' and not value.strip()):
                     return Response({'detail': f'{field} inválido'}, status=400)
+                if field == 'whatsapp_phone_number_id':
+                    value = value.strip()
+                    error = phone_number_id_error(value, exclude_slug=slug)
+                    if error:
+                        return Response({'detail': error}, status=400)
                 changes[field] = value.strip() if field == 'name' else value
         for field, value in changes.items():
             setattr(tenant, field, value)
