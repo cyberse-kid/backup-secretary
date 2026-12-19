@@ -18,7 +18,7 @@ jobs:
       contents: read
     env:
       APP: backup-secretary-api
-      MONITOR_ORIGIN: https://backup-secretary-monitor.vercel.app
+      MONITOR_ORIGIN: https://backup-secretary-monitor.vercel.app,http://localhost:4200,http://127.0.0.1:4200
     steps:
       - name: Login to Azure
         uses: azure/login@v2
@@ -46,5 +46,5 @@ jobs:
         run: |
           az webapp config set -n $APP -g $RG --startup-file "bash startup.sh" --query appCommandLine -o tsv
           az webapp config appsettings set -n $APP -g $RG --settings \
-            CORS_ALLOW_ALL_ORIGINS=False CORS_ALLOWED_ORIGINS=$MONITOR_ORIGIN --query "[?starts_with(name,'CORS')].name" -o tsv
+            CORS_ALLOW_ALL_ORIGINS=False "CORS_ALLOWED_ORIGINS=$MONITOR_ORIGIN" --query "[?starts_with(name,'CORS')].name" -o tsv
           az webapp restart -n $APP -g $RG
