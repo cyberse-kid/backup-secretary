@@ -1,0 +1,50 @@
+# Revisa y ajusta la configuración del App Service sin entrar al portal.
+# El repo es público: este job no imprime valores de configuración ni logs completos.
+name: Azure config - backup-secretary-api
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Aplicar cambios (startup command y CORS)'
+        type: boolean
+        default: false
+
+jobs:
+  config:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      APP: backup-secretary-api
+      MONITOR_ORIGIN: https://backup-secretary-monitor.vercel.app
+    steps:
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZUREAPPSERVICE_CLIENTID_D835AF91D3BD4915B0CF3F9390B39FBA }}
+          tenant-id: ${{ secrets.AZUREAPPSERVICE_TENANTID_FC10FF29121B42EFAE8C81892A9869D7 }}
+          subscription-id: ${{ secrets.AZUREAPPSERVICE_SUBSCRIPTIONID_A95EA8B5B023494DA6933A8006BA5D90 }}
+
+      - name: Diagnóstico
+        run: |
+          RG=$(az webapp list --query "[?name=='$APP'].resourceGroup | [0]" -o tsv)
+          echo "RG=$RG" >> "$GITHUB_ENV"
+          echo "Startup command: '$(az webapp config show -n $APP -g $RG --query appCommandLine -o tsv)'"
+          echo "CORS_ALLOW_ALL_ORIGINS: $(az webapp config appsettings list -n $APP -g $RG --query "[?name=='CORS_ALLOW_ALL_ORIGINS'].value | [0]" -o tsv)"
+          echo "CORS_ALLOWED_ORIGINS: $(az webapp config appsettings list -n $APP -g $RG --query "[?name=='CORS_ALLOWED_ORIGINS'].value | [0]" -o tsv)"
+          az webapp log download -n $APP -g $RG --log-file logs.zip >/dev/null && unzip -qo logs.zip -d logs || true
+          echo "--- ¿Corrieron las migraciones al arrancar? (líneas del startup.sh)"
+          grep -rhc "Aplicando migraciones" logs 2>/dev/null | paste -sd+ | bc || true
+          echo "--- Tipos de error más frecuentes (solo la línea de la excepción)"
+          grep -rhE "^[A-Za-z_.]+(Error|Exception): " logs 2>/dev/null \
+            | grep -viE "password|secret|token|key=" | cut -c1-200 | sort | uniq -c | sort -rn | head -15 || true
+
+      - name: Aplicar startup command y CORS
+        if: ${{ inputs.apply }}
+        run: |
+          az webapp config set -n $APP -g $RG --startup-file "bash startup.sh" --query appCommandLine -o tsv
+          az webapp config appsettings set -n $APP -g $RG --settings \
+            CORS_ALLOW_ALL_ORIGINS=False CORS_ALLOWED_ORIGINS=$MONITOR_ORIGIN --query "[?starts_with(name,'CORS')].name" -o tsv
+          az webapp restart -n $APP -g $RG
