@@ -103,7 +103,7 @@ class AgentLoopTests(SimpleTestCase):
         self.assertNotIn('tools', client.chat.completions.create.call_args.kwargs)
 
     def test_groq_falla_cae_a_chatbot(self):
-        result, client, *_ = _run([RuntimeError('boom'), _completion('Respuesta chatbot')])
+        result, client, *_ = _run([RuntimeError('boom')] * 3 + [_completion('Respuesta chatbot')])
         self.assertEqual(result['response'], 'Respuesta chatbot')
         self.assertFalse(result['handoff'])
         self.assertNotIn('tools', client.chat.completions.create.call_args.kwargs)
@@ -117,7 +117,7 @@ class AgentLoopTests(SimpleTestCase):
         self.assertTrue(result['handoff'])
         self.assertEqual(result['response'], groq_service.FALLBACK_TEXT)
 
-    def test_sin_respuesta_tras_herramientas_usa_modelo_de_respaldo(self):
+    def test_sin_respuesta_tras_herramientas_pasa_al_siguiente_modelo(self):
         for fallo in (RuntimeError('429'), _completion('')):
             result, client, *_ = _run([
                 _completion(tool_calls=[_tool_call('solicitar_llamada', {})]),
@@ -126,8 +126,17 @@ class AgentLoopTests(SimpleTestCase):
             ])
             self.assertEqual(result['response'], 'Te contactamos pronto')
             self.assertTrue(result['wants_call'])
-            self.assertEqual(client.chat.completions.create.call_args.kwargs['model'],
-                             groq_service.FALLBACK_MODEL)
+            calls = [c.kwargs for c in client.chat.completions.create.call_args_list]
+            self.assertEqual(calls[2]['model'], groq_service.FALLBACK_MODELS[0])
+            self.assertIs(calls[2]['messages'], calls[1]['messages'])  # mismo hilo
+
+    def test_agota_todos_los_modelos_en_orden(self):
+        with self.settings(GROQ_MODEL='principal'):
+            result, client, *_ = _run(
+                [RuntimeError('429'), RuntimeError('429'), _completion('Hola')])
+        self.assertEqual([c.kwargs['model'] for c in client.chat.completions.create.call_args_list],
+                         ['principal', *groq_service.FALLBACK_MODELS])
+        self.assertEqual((result['response'], result['mode']), ('Hola', 'agente'))
 
     def test_pausa_usa_mismas_claves_que_is_contact_paused(self):
         from chats.services import control
@@ -146,7 +155,7 @@ class AgentLoopTests(SimpleTestCase):
                  for i in range(5)]
         result, client, *_ = _run(calls)
         create = client.chat.completions.create
-        self.assertEqual(create.call_count, 4)  # 3 rondas + modelo de respaldo
+        self.assertEqual(create.call_count, 5)  # 3 rondas; la última, sin texto, prueba los 3 modelos
         self.assertNotIn('tools', create.call_args_list[-1].kwargs)
         self.assertTrue(result['wants_call'])
         self.assertEqual(result['response'], groq_service.FALLBACK_TEXT)

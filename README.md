@@ -82,7 +82,7 @@ Se leen con `python-decouple` (archivo `.env` o variables del entorno). Solo se 
 | `MONGO_URI`, `MONGO_DB_NAME` | Conexión y base de MongoDB. |
 | `MONGO_SERVER_SELECTION_TIMEOUT_MS`, `MONGO_CONNECT_TIMEOUT_MS`, `MONGO_SOCKET_TIMEOUT_MS`, `MONGO_MAX_POOL_SIZE` | Timeouts y pool de Mongo. |
 | `GROQ_API_KEY` | Clave de la API de Groq (LLM y Whisper). |
-| `GROQ_MODEL` | Modelo de Groq a usar. |
+| `GROQ_MODEL` | Modelo de Groq principal; si se agota o falla se usan los de `FALLBACK_MODELS` (`chats/groq_service.py`). |
 | `CHAT_RESET_PASSWORD` | Contraseña de `#reset` y `/api/whatsapp/reset/`; vacía = deshabilitado. |
 | `CHAT_CONTROL_PASSWORD` | Contraseña de `#stop` / `#start`; si está vacía usa la de reset. |
 | `WHATSAPP_SELF_MESSAGE_WINDOW_SECONDS` | Ventana anti-eco de mensajes del propio bot. |
@@ -113,7 +113,7 @@ Contrato detallado del webhook en [WHATSAPP_API.md](WHATSAPP_API.md).
 | `POST /api/auth/token/` (+ `/refresh/`) | Login; JWT con `tenant_id`. |
 | `POST /api/whatsapp/message/` | Webhook de texto (app Android). |
 | `POST /api/whatsapp/audio/` | Webhook de audio (Whisper + Groq). |
-| `GET/POST /api/whatsapp/webhook/` | Webhook de la WhatsApp Cloud API de Meta (verificación y eventos firmados; solo almacena). |
+| `GET/POST /api/whatsapp/webhook/` | Webhook de la WhatsApp Cloud API de Meta (eventos firmados; responde textos y audios). |
 | `POST /api/whatsapp/reset/` | Reinicia un chat o todo el tenant (con contraseña). |
 | `GET /api/leads/`, `/api/leads/<id>/`, `/api/leads/<id>/status/` | Leads para la app web. |
 | `GET /api/contacts/`, `POST /api/contacts/pause/`, `POST /api/contacts/resume/` | Listar y pausar/reanudar el bot por contacto (`minutes` opcional: la pausa vence sola). |

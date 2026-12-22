@@ -7,6 +7,20 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 
+def download_media(media_id: str) -> tuple[bytes, str]:
+    """Descarga un archivo recibido por WhatsApp: (contenido, mime_type). Lanza si falla."""
+    headers = {'Authorization': f'Bearer {settings.WHATSAPP_ACCESS_TOKEN}'}
+    meta = requests.get(
+        f'https://graph.facebook.com/{settings.WHATSAPP_GRAPH_VERSION}/{media_id}',
+        headers=headers, timeout=10,
+    )
+    meta.raise_for_status()
+    info = meta.json()
+    media = requests.get(info['url'], headers=headers, timeout=20)
+    media.raise_for_status()
+    return media.content, info.get('mime_type', '')
+
+
 def send_text(to: str, body: str, phone_number_id: str | None = None) -> bool:
     """Envía un texto por la WhatsApp Cloud API. `to` es el wa_id del cliente."""
     # shortcut: un solo token (usuario del sistema del portafolio del admin) para todos los números; con Embedded Signup cada cliente necesitará su propio token.

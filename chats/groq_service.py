@@ -7,7 +7,8 @@ from django.conf import settings
 from .repository import get_session_history
 
 logger = logging.getLogger(__name__)
-_client = Groq(api_key=settings.GROQ_API_KEY)
+# Sin reintentos: ante un 429 se pasa al siguiente modelo en vez de esperar.
+_client = Groq(api_key=settings.GROQ_API_KEY, max_retries=0)
 
 # ── Preguntas de la entrevista ────────────────────────────────────────────────
 # Estas preguntas se adaptan según el rubro del tenant (config en settings)
@@ -211,9 +212,31 @@ HERRAMIENTAS (modo agente)
 """
 
 MAX_TOOL_ROUNDS = 3
-# Distinto del principal a propósito: Groq limita los tokens por minuto por modelo.
-FALLBACK_MODEL = 'openai/gpt-oss-20b'
+# Después de GROQ_MODEL, en orden. Groq cuenta los límites por modelo: si uno se
+# agota o falla, sigue el próximo con la misma conversación.
+FALLBACK_MODELS = ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b']
 FALLBACK_TEXT = "Disculpa, tuve un problema para responder. ¿Me lo puedes repetir?"
+
+
+def _complete(**kwargs):
+    """Mensaje del primer modelo que responda algo útil (texto o herramientas).
+    Si todos fallan, lanza el último error; si solo hubo vacíos, devuelve el último."""
+    message = error = None
+    for model in dict.fromkeys([settings.GROQ_MODEL, *FALLBACK_MODELS]):
+        extra = {'reasoning_format': 'hidden'} if model.startswith('qwen/') else {}
+        try:
+            message = _client.chat.completions.create(
+                model=model, **extra, **kwargs).choices[0].message
+        except Exception as e:
+            error = e
+            logger.warning("Modelo %s falló, pruebo el siguiente: %s", model, e)
+            continue
+        if (message.content or '').strip() or ('tools' in kwargs and message.tool_calls):
+            return message
+        logger.warning("Modelo %s respondió vacío, pruebo el siguiente", model)
+    if message is None:
+        raise error
+    return message
 
 
 def _tenant_config(tenant_id: str) -> tuple:
@@ -246,7 +269,6 @@ def _agent_response(messages: list, user_message: str, context: dict,
     from .agent_tools import TOOLS, execute_tool
 
     messages[0] = {'role': 'system', 'content': messages[0]['content'] + AGENT_INSTRUCTIONS}
-    model_name = getattr(settings, 'GROQ_MODEL', 'openai/gpt-oss-120b')
     flags = {'is_lead': False, 'wants_call': False,
              'interview_complete': False, 'handoff': False}
     text = ''
@@ -257,13 +279,7 @@ def _agent_response(messages: list, user_message: str, context: dict,
         if ronda < MAX_TOOL_ROUNDS - 1:
             kwargs = {'tools': TOOLS, 'tool_choice': 'auto'}
         try:
-            completion = _client.chat.completions.create(
-                model=model_name,
-                messages=messages,
-                max_tokens=800,
-                temperature=0.8,
-                **kwargs,
-            )
+            msg = _complete(messages=messages, max_tokens=800, temperature=0.8, **kwargs)
         except Exception as e:
             if ronda == 0:
                 raise  # nada ejecutado: get_response cae al chatbot
@@ -271,7 +287,6 @@ def _agent_response(messages: list, user_message: str, context: dict,
             logger.warning("Groq falló en la ronda %s del agente: %s", ronda + 1, e)
             text = ''
             break
-        msg = completion.choices[0].message
         text = (msg.content or '').strip()
         tool_calls = getattr(msg, 'tool_calls', None) if kwargs else None
         if not tool_calls:
@@ -303,14 +318,6 @@ def _agent_response(messages: list, user_message: str, context: dict,
                 'content': json.dumps(result, ensure_ascii=False),
             })
         text = ''  # el texto previo a las tools se descarta; se espera uno nuevo
-
-    if not text:
-        try:
-            completion = _client.chat.completions.create(
-                model=FALLBACK_MODEL, messages=messages, max_tokens=1000, temperature=0.8)
-            text = (completion.choices[0].message.content or '').strip()
-        except Exception as e:
-            logger.warning("Falló también el modelo de respaldo: %s", e)
 
     return {'response': text or FALLBACK_TEXT, **flags, 'tool_calls': trace, 'mode': 'agente'}
 
@@ -360,32 +367,9 @@ def get_response(session_id: str, user_message: str, context: dict = None,
 
 
 def _chatbot_response(messages: list, user_message: str) -> dict:
-
-    model_name = getattr(settings, 'GROQ_MODEL', 'openai/gpt-oss-120b')
     # max_tokens alto: el modelo razona y puede agotar el presupuesto dejando content vacío
-    try:
-        completion = _client.chat.completions.create(
-            model=model_name,
-            messages=messages,
-            max_tokens=1000,
-            temperature=0.8,
-            frequency_penalty=0.3,
-        )
-    except Exception as e:
-        error_msg = str(e).lower()
-        if 'not_found' in error_msg or 'does not exist' in error_msg or 'model' in error_msg:
-            logger.warning(f"Modelo '{model_name}' no disponible ({e}). Usando fallback '{FALLBACK_MODEL}'.")
-            completion = _client.chat.completions.create(
-                model=FALLBACK_MODEL,
-                messages=messages,
-                max_tokens=1000,
-                temperature=0.8,
-                frequency_penalty=0.3,
-            )
-        else:
-            raise
-
-    response_text = (completion.choices[0].message.content or '').strip() or FALLBACK_TEXT
+    msg = _complete(messages=messages, max_tokens=1000, temperature=0.8, frequency_penalty=0.3)
+    response_text = (msg.content or '').strip() or FALLBACK_TEXT
 
     lead_detected      = is_lead(user_message) or is_lead(response_text)
     call_requested     = wants_call(user_message)

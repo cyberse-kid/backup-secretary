@@ -15,8 +15,12 @@ SUPPORTED = {'.ogg', '.m4a', '.mp4', '.wav', '.mp3', '.webm', '.flac', '.mpeg', 
 GROQ_EXTENSION_OVERRIDES = {'.opus': '.ogg', '.oga': '.ogg'}
 
 
+# Límites por modelo: si el primero se agota, sigue el segundo.
+WHISPER_MODELS = ['whisper-large-v3-turbo', 'whisper-large-v3']
+
+
 def _get_groq_client():
-    return Groq(api_key=settings.GROQ_API_KEY)
+    return Groq(api_key=settings.GROQ_API_KEY, max_retries=0)
 
 
 def transcribe(audio_path: str, language: str = 'es') -> dict:
@@ -35,12 +39,20 @@ def transcribe(audio_path: str, language: str = 'es') -> dict:
 
     try:
         with open(audio_path, 'rb') as audio_file:
-            transcription = client.audio.transcriptions.create(
-                file=(filename, audio_file.read()),
-                model="whisper-large-v3-turbo",
-                response_format="verbose_json",
-                language=language,
-            )
+            content = audio_file.read()
+        for model in WHISPER_MODELS:
+            try:
+                transcription = client.audio.transcriptions.create(
+                    file=(filename, content),
+                    model=model,
+                    response_format="verbose_json",
+                    language=language,
+                )
+                break
+            except Exception as e:
+                if model == WHISPER_MODELS[-1]:
+                    raise
+                logger.warning("Modelo %s falló, pruebo el siguiente: %s", model, e)
 
         text = getattr(transcription, 'text', '') or ''
         lang = getattr(transcription, 'language', language) or language

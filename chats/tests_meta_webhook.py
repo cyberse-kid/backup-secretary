@@ -1,6 +1,8 @@
 import hashlib
 import hmac
 import json
+import os
+import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -142,7 +144,7 @@ class MetaWebhookReplyTests(SimpleTestCase):
         self.assertEqual(r.status_code, 200)
         process.assert_called_once_with('t1', {
             'contact_phone': '+56911111111', 'contact_name': 'Ana',
-            'message': 'Hola', 'message_id': 'wamid.1',
+            'message': 'Hola', 'message_id': 'wamid.1', 'message_type': 'text',
         })
         send.assert_called_once_with('56911111111', '¡Hola Ana!', phone_number_id=None)
 
@@ -200,6 +202,78 @@ class MetaWebhookReplyTests(SimpleTestCase):
             r = self._post(self.text_value)
         self.assertEqual(r.status_code, 200)
         send.assert_not_called()
+
+
+VIEW = 'chats.views.meta_webhook.'
+
+
+@override_settings(WHATSAPP_APP_SECRET=SECRET, WHATSAPP_TENANT_ID='t1')
+@patch(SAVE)
+@patch(SEND)
+@patch(PROCESS, return_value={'reply': 'ok'})
+class MetaWebhookAudioTests(SimpleTestCase):
+    def _audio(self, paused=False, mime='audio/ogg; codecs=opus', **transcribe):
+        body = json.dumps({'entry': [{'changes': [{'value': {
+            'messages': [{'from': '569', 'id': 'wamid.2', 'type': 'audio',
+                          'audio': {'id': 'media1'}}]}}]}]}).encode()
+        with patch(VIEW + '_is_contact_paused', return_value=paused), \
+                patch(VIEW + 'download_media', return_value=(b'x', mime)) as download, \
+                patch(VIEW + 'transcribe', **transcribe) as tr:
+            r = self.client.post(URL, data=body, content_type='application/json',
+                                 HTTP_X_HUB_SIGNATURE_256=_sign(body))
+        self.assertEqual(r.status_code, 200)
+        return download, tr
+
+    def test_audio_se_transcribe_y_responde(self, process, send, save):
+        download, tr = self._audio(return_value={'text': 'quiero un bot'})
+        download.assert_called_once_with('media1')
+        path = tr.call_args.args[0]
+        self.assertTrue(path.endswith('.ogg'))
+        self.assertFalse(os.path.exists(path))  # no queda el audio en disco
+        data = process.call_args.args[1]
+        self.assertEqual((data['message'], data['message_type']), ('quiero un bot', 'audio'))
+        send.assert_called_once_with('569', 'ok', phone_number_id=None)
+
+    def test_audio_que_no_se_entiende_pide_repetir(self, process, send, save):
+        from chats.views.meta_webhook import AUDIO_FALLBACK_TEXT
+        self._audio(return_value={'text': ''})
+        with self.assertLogs('chats.views.meta_webhook', level='ERROR'):
+            self._audio(side_effect=ValueError('formato'), mime='audio/amr')
+        process.assert_not_called()
+        self.assertEqual([c.args[1] for c in send.call_args_list], [AUDIO_FALLBACK_TEXT] * 2)
+
+    def test_audio_en_chat_pausado_se_ignora(self, process, send, save):
+        download, _ = self._audio(paused=True)
+        for mock in (download, process, send):
+            mock.assert_not_called()
+
+
+class TranscribeFallbackTests(SimpleTestCase):
+    def test_pasa_al_segundo_modelo(self):
+        from chats import audio_service
+        with tempfile.TemporaryDirectory() as d, \
+                patch.object(audio_service, '_get_groq_client') as get_client:
+            path = os.path.join(d, 'a.ogg')
+            open(path, 'wb').close()
+            create = get_client.return_value.audio.transcriptions.create
+            create.side_effect = [RuntimeError('429'), SimpleNamespace(text=' hola ')]
+            self.assertEqual(audio_service.transcribe(path)['text'], 'hola')
+        self.assertEqual([c.kwargs['model'] for c in create.call_args_list],
+                         audio_service.WHISPER_MODELS)
+
+
+class DownloadMediaTests(SimpleTestCase):
+    @override_settings(WHATSAPP_ACCESS_TOKEN='tok', WHATSAPP_GRAPH_VERSION='v23.0')
+    @patch('chats.whatsapp_cloud.requests.get')
+    def test_pide_la_url_y_descarga_con_token(self, get):
+        from chats.whatsapp_cloud import download_media
+        get.return_value.json.return_value = {'url': 'https://cdn/x', 'mime_type': 'audio/ogg'}
+        get.return_value.content = b'abc'
+        self.assertEqual(download_media('m1'), (b'abc', 'audio/ogg'))
+        self.assertEqual([c.args[0] for c in get.call_args_list],
+                         ['https://graph.facebook.com/v23.0/m1', 'https://cdn/x'])
+        for c in get.call_args_list:
+            self.assertEqual(c.kwargs['headers'], {'Authorization': 'Bearer tok'})
 
 
 class SendTextTests(SimpleTestCase):
