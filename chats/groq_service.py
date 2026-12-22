@@ -211,6 +211,8 @@ HERRAMIENTAS (modo agente)
 """
 
 MAX_TOOL_ROUNDS = 3
+# Distinto del principal a propósito: Groq limita los tokens por minuto por modelo.
+FALLBACK_MODEL = 'openai/gpt-oss-20b'
 FALLBACK_TEXT = "Disculpa, tuve un problema para responder. ¿Me lo puedes repetir?"
 
 
@@ -302,6 +304,14 @@ def _agent_response(messages: list, user_message: str, context: dict,
             })
         text = ''  # el texto previo a las tools se descarta; se espera uno nuevo
 
+    if not text:
+        try:
+            completion = _client.chat.completions.create(
+                model=FALLBACK_MODEL, messages=messages, max_tokens=1000, temperature=0.8)
+            text = (completion.choices[0].message.content or '').strip()
+        except Exception as e:
+            logger.warning("Falló también el modelo de respaldo: %s", e)
+
     return {'response': text or FALLBACK_TEXT, **flags, 'tool_calls': trace, 'mode': 'agente'}
 
 
@@ -364,9 +374,9 @@ def _chatbot_response(messages: list, user_message: str) -> dict:
     except Exception as e:
         error_msg = str(e).lower()
         if 'not_found' in error_msg or 'does not exist' in error_msg or 'model' in error_msg:
-            logger.warning(f"Modelo '{model_name}' no disponible ({e}). Usando fallback 'openai/gpt-oss-120b'.")
+            logger.warning(f"Modelo '{model_name}' no disponible ({e}). Usando fallback '{FALLBACK_MODEL}'.")
             completion = _client.chat.completions.create(
-                model='openai/gpt-oss-120b',
+                model=FALLBACK_MODEL,
                 messages=messages,
                 max_tokens=1000,
                 temperature=0.8,

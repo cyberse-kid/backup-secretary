@@ -117,6 +117,18 @@ class AgentLoopTests(SimpleTestCase):
         self.assertTrue(result['handoff'])
         self.assertEqual(result['response'], groq_service.FALLBACK_TEXT)
 
+    def test_sin_respuesta_tras_herramientas_usa_modelo_de_respaldo(self):
+        for fallo in (RuntimeError('429'), _completion('')):
+            result, client, *_ = _run([
+                _completion(tool_calls=[_tool_call('solicitar_llamada', {})]),
+                fallo,
+                _completion('Te contactamos pronto'),
+            ])
+            self.assertEqual(result['response'], 'Te contactamos pronto')
+            self.assertTrue(result['wants_call'])
+            self.assertEqual(client.chat.completions.create.call_args.kwargs['model'],
+                             groq_service.FALLBACK_MODEL)
+
     def test_pausa_usa_mismas_claves_que_is_contact_paused(self):
         from chats.services import control
         for phone, name in [('+56912345678', 'Ana'), ('Ana Pérez', 'Ana Pérez')]:
@@ -134,7 +146,7 @@ class AgentLoopTests(SimpleTestCase):
                  for i in range(5)]
         result, client, *_ = _run(calls)
         create = client.chat.completions.create
-        self.assertEqual(create.call_count, 3)
+        self.assertEqual(create.call_count, 4)  # 3 rondas + modelo de respaldo
         self.assertNotIn('tools', create.call_args_list[-1].kwargs)
         self.assertTrue(result['wants_call'])
         self.assertEqual(result['response'], groq_service.FALLBACK_TEXT)
