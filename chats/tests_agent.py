@@ -1,11 +1,12 @@
 import json
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
 
 from django.test import SimpleTestCase
 
 import notifications.fcm_service  # noqa: F401  (el patch lo necesita importado)
-from chats import agent_tools, groq_service
+from chats import agent_tools, groq_service, repository
 from chats.views import webhook
 
 CTX = {
@@ -36,6 +37,8 @@ def _run(side_effect, context=CTX, enabled=True, message='hola'):
                                        {'role': 'user', 'content': message}]), \
             patch.object(groq_service, '_tenant_config', return_value=(enabled, '', '')), \
             patch.object(agent_tools, 'set_lead_data') as set_lead, \
+            patch.object(agent_tools, 'remember_contact'), \
+            patch.object(groq_service, 'get_contact_memory', return_value=None), \
             patch('chats.services.control.pause_for_command') as pause:
         result = groq_service.get_response('s', message, context)
     return result, client, set_lead, pause
@@ -172,6 +175,67 @@ class AgentLoopTests(SimpleTestCase):
         self.assertIn('error', agent_tools.execute_tool('nada', {}, CTX))
         self.assertIn('error', agent_tools.execute_tool('registrar_lead', {}, CTX))
         self.assertIn('error', agent_tools.execute_tool('registrar_lead', 'x', CTX))
+
+
+class ContactMemoryTests(SimpleTestCase):
+    def test_ficha_va_en_el_prompt(self):
+        doc = {'lead': {'rubro': 'Peluquería', 'presupuesto': '60.000 CLP'},
+               'facts': [{'at': datetime(2026, 12, 1), 'text': 'Se llama Carla'}]}
+        with patch.object(groq_service, 'get_contact_memory', return_value=doc) as get, \
+                patch.object(groq_service, 'get_session_history', return_value=[]), \
+                patch.object(groq_service, '_tenant_config', return_value=(False, 'P', '')), \
+                patch.object(groq_service, '_complete', return_value=SimpleNamespace(content='ok')) as complete:
+            groq_service.get_response('t1_+569', 'hola', tenant_id='t1')
+        get.assert_called_once_with('t1', 't1_+569')
+        system = complete.call_args.kwargs['messages'][0]['content']
+        for text in ('rubro: Peluquería', '60.000 CLP', '01-12-2026: Se llama Carla'):
+            self.assertIn(text, system)
+
+    def test_sin_ficha_o_con_mongo_caido_no_agrega_nada(self):
+        with patch.object(groq_service, 'get_contact_memory', side_effect=[None, RuntimeError('x')]):
+            self.assertEqual(groq_service._memory_prompt('t', 's'), '')
+            self.assertEqual(groq_service._memory_prompt('t', 's'), '')
+
+    def test_recordar_dato_guarda_acotado_y_en_prueba_no_escribe(self):
+        with patch.object(agent_tools, 'remember_contact') as remember:
+            for executors in (None, agent_tools.DRY_EXECUTORS):
+                self.assertEqual(agent_tools.execute_tool(
+                    'recordar_dato', {'dato': ' a\n' + 'b' * 500}, CTX, executors), {'ok': True})
+            self.assertIn('error', agent_tools.execute_tool('recordar_dato', {'dato': ' '}, CTX))
+        remember.assert_called_once()
+        self.assertEqual(remember.call_args.args, (CTX['tenant_id'], CTX['session_id']))
+        self.assertEqual(len(remember.call_args.kwargs['fact']), agent_tools.MAX_FACT_CHARS)
+
+    def test_registrar_lead_guarda_otros_datos_en_la_ficha(self):
+        with patch.object(agent_tools, 'remember_contact') as remember, \
+                patch.object(agent_tools, 'set_lead_data') as set_lead:
+            agent_tools.execute_tool(
+                'registrar_lead', {'rubro': 'café', 'otros_datos': ' Se llama  Carla '}, CTX)
+        self.assertEqual(remember.call_args.kwargs['fact'], 'Se llama Carla')
+        self.assertEqual(remember.call_args.kwargs['lead'], set_lead.call_args.args[1])
+
+    def test_lead_vacio_no_pisa_lo_guardado(self):
+        with patch.object(repository, 'col') as col:
+            repository.remember_contact('t1', 's', lead={'rubro': 'café', 'presupuesto': ''})
+        update = col.return_value.update_one.call_args.args[1]
+        self.assertEqual(update['$set']['lead.rubro'], 'café')
+        self.assertNotIn('lead.presupuesto', update['$set'])
+        self.assertNotIn('$push', update)
+
+    def test_reiniciar_borra_la_ficha_del_tenant(self):
+        resets = [
+            (lambda: repository.reset_context('t1', 's'), 'delete_one'),
+            (lambda: repository.reset_session('t1', 's'), 'delete_one'),
+            (lambda: repository.reset_sessions('t1', ['s']), 'delete_many'),
+            (lambda: repository.reset_tenant('t1'), 'delete_many'),
+        ]
+        for reset, method in resets:
+            cols = {repository.MEMORY_COLLECTION: MagicMock(), repository.COLLECTION: MagicMock()}
+            cols[repository.COLLECTION].update_many.return_value.matched_count = 1
+            with patch.object(repository, 'col', side_effect=cols.__getitem__):
+                reset()
+            query = getattr(cols[repository.MEMORY_COLLECTION], method).call_args.args[0]
+            self.assertEqual(query['tenant_id'], 't1')
 
 
 class WebhookHandoffTests(SimpleTestCase):

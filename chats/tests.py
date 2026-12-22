@@ -463,6 +463,7 @@ class ContactApiTests(SimpleTestCase):
             find=lambda q, fields: queries.append(q) or Cursor([
                 {'_id': 'b', 'created_at': when}, {'_id': 'a', 'created_at': when}]),
             update_many=lambda q, u: queries.append(q) or SimpleNamespace(matched_count=0),
+            delete_one=lambda q: None,  # ficha del contacto
         )
         with patch('chats.repository.col', return_value=collection):
             messages = views.ContactMessagesView.as_view()(

@@ -7,11 +7,12 @@ import json
 import logging
 from functools import partial
 
-from .repository import set_lead_data
+from .repository import remember_contact, set_lead_data
 
 logger = logging.getLogger(__name__)
 
 TIPOS_PAGINA = ['landing', 'tienda', 'portafolio', 'corporativa', 'otra']
+MAX_FACT_CHARS = 160
 LEAD_FIELDS = ['rubro', 'tipo_pagina', 'presupuesto', 'preferencia_contacto']
 
 TOOLS = [
@@ -30,6 +31,14 @@ TOOLS = [
                     'tipo_pagina': {'type': 'string', 'enum': TIPOS_PAGINA},
                     'presupuesto': {'type': 'string', 'description': 'Presupuesto aproximado en CLP'},
                     'preferencia_contacto': {'type': 'string', 'enum': ['whatsapp', 'llamada']},
+                    # Aquí y no solo en recordar_dato: el modelo suele usar una herramienta por turno.
+                    'otros_datos': {
+                        'type': 'string',
+                        'description': (
+                            'Todo lo demás útil que dijo en este mensaje, en una frase: nombre, comuna, '
+                            'horario en que puede, preferencias. Ej: "Se llama Carla, contesta en la tarde"'
+                        ),
+                    },
                 },
                 'required': ['rubro'],
             },
@@ -78,7 +87,29 @@ TOOLS = [
             },
         },
     },
+    {
+        'type': 'function',
+        'function': {
+            'name': 'recordar_dato',
+            'description': (
+                'Guarda en la ficha del cliente un dato que servirá si vuelve en semanas: su nombre, '
+                'su negocio, lo que prefiere, en qué quedaron. No guardes salud, claves ni datos bancarios.'
+            ),
+            'parameters': {
+                'type': 'object',
+                'properties': {'dato': {
+                    'type': 'string',
+                    'description': 'Una frase corta y completa, por ejemplo: "Se llama Carla y tiene una peluquería"',
+                }},
+                'required': ['dato'],
+            },
+        },
+    },
 ]
+
+
+def _fact(value) -> str:
+    return ' '.join(str(value or '').split())[:MAX_FACT_CHARS]
 
 
 def _registrar_lead(ctx, args, dry=False):
@@ -99,6 +130,8 @@ def _registrar_lead(ctx, args, dry=False):
     }
     if not dry:
         set_lead_data(ctx['interaction_id'], data)
+        remember_contact(ctx['tenant_id'], ctx['session_id'],
+                         fact=_fact(args.get('otros_datos')), lead=data)
     faltan = [f for f in LEAD_FIELDS if not data[f]]
     return {
         'ok': True,
@@ -141,22 +174,33 @@ def _consultar_info_negocio(ctx, args):
     return {'info': info.strip()}
 
 
+def _recordar_dato(ctx, args, dry=False):
+    dato = _fact(args.get('dato'))
+    if not dato:
+        return {'error': 'dato es requerido'}
+    if not dry:
+        remember_contact(ctx['tenant_id'], ctx['session_id'], fact=dato)
+    return {'ok': True}
+
+
 EXECUTORS = {
     'registrar_lead': _registrar_lead,
     'solicitar_llamada': _solicitar_llamada,
     'derivar_a_humano': _derivar_a_humano,
     'consultar_info_negocio': _consultar_info_negocio,
+    'recordar_dato': _recordar_dato,
 }
 
 
 # Tipo con que cada herramienta aparece en el panel del agente (web y app). Una
 # herramienta nueva solo necesita su línea aquí; los tipos válidos son ACTION_KINDS.
-ACTION_KINDS = ('llamada', 'cita', 'recordatorio', 'lead', 'derivacion', 'consulta')
+ACTION_KINDS = ('llamada', 'cita', 'recordatorio', 'lead', 'derivacion', 'consulta', 'memoria')
 TOOL_KINDS = {
     'registrar_lead': 'lead',
     'solicitar_llamada': 'llamada',
     'derivar_a_humano': 'derivacion',
     'consultar_info_negocio': 'consulta',
+    'recordar_dato': 'memoria',
 }
 
 
@@ -175,6 +219,7 @@ DRY_EXECUTORS = {
     **EXECUTORS,
     'registrar_lead': partial(_registrar_lead, dry=True),
     'derivar_a_humano': partial(_derivar_a_humano, dry=True),
+    'recordar_dato': partial(_recordar_dato, dry=True),
 }
 
 

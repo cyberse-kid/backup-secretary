@@ -43,8 +43,29 @@ def get_interaction(interaction_id: str) -> Optional[dict]:
     return col(COLLECTION).find_one({'_id': interaction_id})
 
 
+MEMORY_COLLECTION = 'contact_memory'
+MAX_MEMORY_FACTS = 15
+
+
+def remember_contact(tenant_id: str, session_id: str, fact: str = '', lead: dict = None) -> None:
+    """Agrega a la ficha del contacto un dato suelto y/o los datos de lead que no vengan vacíos."""
+    update = {'$set': {
+        'tenant_id': tenant_id, 'updated_at': _now(),
+        **{f'lead.{k}': v for k, v in (lead or {}).items() if v},
+    }}
+    if fact:
+        update['$push'] = {'facts': {
+            '$each': [{'text': fact, 'at': _now()}], '$slice': -MAX_MEMORY_FACTS}}
+    col(MEMORY_COLLECTION).update_one({'_id': session_id}, update, upsert=True)
+
+
+def get_contact_memory(tenant_id: str, session_id: str) -> Optional[dict]:
+    return col(MEMORY_COLLECTION).find_one({'_id': session_id, 'tenant_id': tenant_id})
+
+
 def reset_session(tenant_id: str, session_id: str) -> int:
-    """Borra todo el historial de una conversación. Devuelve cuántos borró."""
+    """Borra el historial y la ficha de una conversación. Devuelve cuántos mensajes borró."""
+    col(MEMORY_COLLECTION).delete_one({'_id': session_id, 'tenant_id': tenant_id})
     result = col(COLLECTION).delete_many({
         'tenant_id':  tenant_id,
         'session_id': session_id,
@@ -53,7 +74,8 @@ def reset_session(tenant_id: str, session_id: str) -> int:
 
 
 def reset_tenant(tenant_id: str) -> int:
-    """Borra todas las conversaciones de un tenant. Devuelve cuántas borró."""
+    """Borra todas las conversaciones y fichas de un tenant. Devuelve cuántos mensajes borró."""
+    col(MEMORY_COLLECTION).delete_many({'tenant_id': tenant_id})
     result = col(COLLECTION).delete_many({'tenant_id': tenant_id})
     return result.deleted_count
 
@@ -68,6 +90,7 @@ def reset_sessions(tenant_id: str, session_ids) -> int:
     session_ids = list(session_ids)
     if not session_ids:
         return 0
+    col(MEMORY_COLLECTION).delete_many({'tenant_id': tenant_id, '_id': {'$in': session_ids}})
     result = col(COLLECTION).delete_many({
         'tenant_id':  tenant_id,
         'session_id': {'$in': session_ids},
@@ -542,9 +565,10 @@ def list_session_messages(tenant_id: str, session_id: str, limit: int = 200) -> 
 
 def reset_context(tenant_id: str, session_id: str) -> bool:
     """
-    El bot olvida lo conversado sin borrar mensajes ni leads (a diferencia de
-    reset_session). Devuelve False si el tenant no tiene esa conversación.
+    El bot olvida lo conversado y su ficha, sin borrar mensajes ni leads (a diferencia
+    de reset_session). Devuelve False si el tenant no tiene esa conversación.
     """
+    col(MEMORY_COLLECTION).delete_one({'_id': session_id, 'tenant_id': tenant_id})
     result = col(COLLECTION).update_many(
         {'tenant_id': tenant_id, 'session_id': session_id},
         {'$set': {'context_reset': True}},
