@@ -11,6 +11,7 @@ from rest_framework.parsers import (
     MultiPartParser,
     JSONParser,
 )
+from ..agent_tools import agent_actions
 from ..repository import (
     create_interaction,
     update_bot_response,
@@ -364,6 +365,7 @@ def process_whatsapp_message(tenant_id, data):
         result.get('wants_call', False),
         result.get('interview_complete', False),
         handoff=result.get('handoff', False),
+        agent_actions=agent_actions(result.get('tool_calls')),
     )
 
     # ── Notificaciones según el estado del lead ──────────────────────

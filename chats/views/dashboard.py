@@ -5,6 +5,15 @@ from ..repository import dashboard_stats
 from .base import TenantMixin
 
 
+def parse_days(request):
+    """?days= entero 1..90 (por defecto 30); None si es inválido."""
+    try:
+        days = int(request.query_params.get('days', '30'))
+    except ValueError:
+        return None
+    return days if 1 <= days <= 90 else None
+
+
 class DashboardView(TenantMixin, APIView):
     """
     GET /api/dashboard/?days=30
@@ -12,12 +21,8 @@ class DashboardView(TenantMixin, APIView):
     days: entero 1..90 (por defecto 30); inválido → 400.
     """
     def get(self, request):
-        raw_days = request.query_params.get('days', '30')
-        try:
-            days = int(raw_days)
-        except (TypeError, ValueError):
-            days = 0
-        if not 1 <= days <= 90:
+        days = parse_days(request)
+        if days is None:
             return Response({'error': 'days debe ser un entero entre 1 y 90'}, status=400)
 
         tenant_id = self.get_tenant_id()

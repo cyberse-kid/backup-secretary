@@ -28,6 +28,8 @@ from chats.views import (
     AdminClientDetailView,
     AdminClientPasswordView,
     AdminClientTestChatView,
+    AdminClientAgentView,
+    AgentActivityView,
 )
 
 urlpatterns = [
@@ -49,6 +51,8 @@ urlpatterns = [
     path('api/admin/clients/<slug:slug>/password/',      AdminClientPasswordView.as_view()),
     path('api/admin/clients/<slug:slug>/test-chat/',     AdminClientTestChatView.as_view()),
 
+    path('api/admin/clients/<slug:slug>/agent/',         AdminClientAgentView.as_view()),
+
     # WhatsApp — llamados desde la app Android
     path('api/whatsapp/message/',     WhatsAppMessageView.as_view()),
     path('api/whatsapp/audio/',       WhatsAppAudioView.as_view()),
@@ -62,6 +66,7 @@ urlpatterns = [
     path('api/leads/<str:interaction_id>/status/', LeadStatusView.as_view()),
 
     # Contactos — pausar/reactivar el bot por contacto
+    path('api/agent/activity/',    AgentActivityView.as_view()),
     path('api/dashboard/',         DashboardView.as_view()),
     path('api/contacts/',          ContactListView.as_view()),
     path('api/contacts/messages/', ContactMessagesView.as_view()),

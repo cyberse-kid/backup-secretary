@@ -2,6 +2,7 @@
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 import hashlib
+import json
 import re
 import uuid
 from core.mongo import col
@@ -318,6 +319,7 @@ def update_bot_response(
     wants_call: bool = False,
     interview_complete: bool = False,
     handoff: bool = False,
+    agent_actions: list = None,
 ):
     col(COLLECTION).update_one(
         {'_id': interaction_id},
@@ -327,6 +329,7 @@ def update_bot_response(
             'wants_call':   wants_call,
             'interview_complete': interview_complete,
             'handoff':      handoff,
+            'agent_actions': agent_actions or [],
             'status':       'lead_captured' if is_lead else 'responded',
             'updated_at':   _now(),
         }}
@@ -416,6 +419,62 @@ def dashboard_stats(tenant_id: str, days: int) -> dict:
     raw = result[0] if result else {}
     paused_now = col(PAUSE_COLLECTION).count_documents(_active_pauses(tenant_id))
     return build_dashboard(days, first_day, raw, paused_now)
+
+
+# Cómo se reconoce cada tipo. Las marcas cubren lo anterior a agent_actions y el bot básico.
+AGENT_FILTERS = {
+    'llamada':      {'$or': [{'agent_actions.kind': 'llamada'}, {'wants_call': True}]},
+    'cita':         {'agent_actions.kind': 'cita'},
+    'recordatorio': {'agent_actions.kind': 'recordatorio'},
+    'lead':         {'$or': [{'agent_actions.kind': 'lead'}, {'lead_data': {'$exists': True}}]},
+    'derivacion':   {'$or': [{'agent_actions.kind': 'derivacion'}, {'handoff': True}]},
+    'mensaje':      {'bot_response': {'$nin': ['', None]}},
+}
+
+
+def _doc_actions(doc: dict) -> list:
+    actions = [
+        {'kind': a['kind'], 'arguments': json.loads(a['arguments']) or {}}
+        for a in doc.get('agent_actions') or []
+    ]
+    kinds = {a['kind'] for a in actions}
+    for kind, found, arguments in (
+        ('lead', 'lead_data' in doc, doc.get('lead_data')),
+        ('llamada', doc.get('wants_call'), None),
+        ('derivacion', doc.get('handoff'), None),
+    ):
+        if found and kind not in kinds:
+            actions.append({'kind': kind, 'arguments': arguments or {}})
+    return actions
+
+
+def agent_activity(tenant_id: str, days: int, kind: str = 'mensaje', limit: int = 100) -> dict:
+    """Lo que hizo el bot en los últimos `days` días: conteo por tipo y lo más reciente de `kind`."""
+    period = {'tenant_id': tenant_id, 'created_at': {'$gte': _now() - timedelta(days=days)}}
+    facets = list(col(COLLECTION).aggregate([
+        {'$match': period},
+        {'$facet': {k: [{'$match': f}, {'$count': 'n'}] for k, f in AGENT_FILTERS.items()}},
+    ]))
+    raw = facets[0] if facets else {}
+    cursor = (
+        col(COLLECTION)
+        .find({**period, **AGENT_FILTERS[kind]})
+        .sort('created_at', -1)
+        .limit(limit)
+    )
+    return {
+        'counts': {k: raw[k][0]['n'] if raw.get(k) else 0 for k in AGENT_FILTERS},
+        'results': [{
+            'id':           str(doc['_id']),
+            'session_id':   doc.get('session_id', ''),
+            'sender_name':  doc.get('sender_name', ''),
+            'sender_phone': doc.get('sender_phone', ''),
+            'message':      doc.get('text_content', ''),
+            'reply':        doc.get('bot_response', ''),
+            'created_at':   doc['created_at'].isoformat(),
+            'actions':      _doc_actions(doc),
+        } for doc in cursor],
+    }
 
 
 def set_lead_data(interaction_id: str, data: dict):

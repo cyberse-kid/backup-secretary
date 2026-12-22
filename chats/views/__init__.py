@@ -47,6 +47,10 @@ from .admin_clients import (
     AdminClientPasswordView,
     AdminClientTestChatView,
 )
+from .agent import (
+    AdminClientAgentView,
+    AgentActivityView,
+)
 from .audio import (
     AudioTranscribeView,
 )

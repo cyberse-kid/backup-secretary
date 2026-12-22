@@ -117,6 +117,7 @@ Contrato detallado del webhook en [WHATSAPP_API.md](WHATSAPP_API.md).
 | `POST /api/whatsapp/reset/` | Reinicia un chat o todo el tenant (con contraseña). |
 | `GET /api/leads/`, `/api/leads/<id>/`, `/api/leads/<id>/status/` | Leads para la app web. |
 | `GET /api/contacts/`, `POST /api/contacts/pause/`, `POST /api/contacts/resume/` | Listar y pausar/reanudar el bot por contacto (`minutes` opcional: la pausa vence sola). |
+| `GET /api/agent/activity/?days=&kind=`, `GET /api/admin/clients/<slug>/agent/` | Panel del agente: llamadas, citas, recordatorios, leads, derivaciones y mensajes. |
 | `GET /api/contacts/messages/?session_id=`, `POST /api/contacts/reset/` | Ver la conversación de un contacto; hacer que el bot empiece de cero sin borrar mensajes. |
 | `POST /api/auth/register-device/` | Registra el token FCM del vendedor. |
 | `GET /api/health/` | Estado de la API y de Mongo. |

@@ -3,6 +3,7 @@
 # sus ejecutores. Cada ejecutor recibe (context, args) y devuelve un dict
 # pequeño; nunca lanza. Los flags is_lead/wants_call/interview_complete/handoff
 # que devuelven los usa groq_service para armar el resultado final.
+import json
 import logging
 from functools import partial
 
@@ -146,6 +147,27 @@ EXECUTORS = {
     'derivar_a_humano': _derivar_a_humano,
     'consultar_info_negocio': _consultar_info_negocio,
 }
+
+
+# Tipo con que cada herramienta aparece en el panel del agente (web y app). Una
+# herramienta nueva solo necesita su línea aquí; los tipos válidos son ACTION_KINDS.
+ACTION_KINDS = ('llamada', 'cita', 'recordatorio', 'lead', 'derivacion', 'consulta')
+TOOL_KINDS = {
+    'registrar_lead': 'lead',
+    'solicitar_llamada': 'llamada',
+    'derivar_a_humano': 'derivacion',
+    'consultar_info_negocio': 'consulta',
+}
+
+
+def agent_actions(trace) -> list:
+    """Acciones exitosas de la traza, listas para guardar en la interacción."""
+    return [
+        # arguments va como texto: sus claves las inventa el modelo y Mongo rechaza algunas ($, .)
+        {'kind': TOOL_KINDS[t['name']], 'arguments': json.dumps(t['arguments'], ensure_ascii=False)}
+        for t in trace or []
+        if t['name'] in TOOL_KINDS and 'error' not in t['result']
+    ]
 
 
 # Modo prueba: no escriben Mongo ni pausan; consultar_info_negocio sí lee.
