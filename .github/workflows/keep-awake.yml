@@ -1,7 +1,7 @@
 name: Mantener despierto el backend
 
-# El plan gratis de Azure (F1) duerme la app a los ~20 min sin visitas y con ella los
-# recordatorios de citas. Cada 10 min porque GitHub suele atrasar los cron.
+# Respaldo: el servidor ya se visita solo (send_reminders). Esto lo despierta si igual se
+# durmió en el plan gratis de Azure (F1). GitHub suele atrasar o saltarse los cron.
 # Con B1 y "Always On" sobra: borrar este archivo.
 on:
   schedule:

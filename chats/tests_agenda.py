@@ -11,6 +11,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 import notifications.fcm_service  # noqa: F401  (el patch lo necesita importado)
 from chats import agenda, agent_tools, groq_service
+from chats.management.commands import send_reminders
 from chats.views import appointments as views
 
 NOW = datetime(2026, 12, 22, 13, 0, tzinfo=timezone.utc)  # martes 22, 10:00 en Chile
@@ -236,6 +237,19 @@ class ReminderTests(SimpleTestCase):
             _book()
             agent_tools.execute_tool('cancelar_cita', {}, CTX)
             self.assertEqual(self._run(f)[0], 0)
+
+
+class ReminderLoopTests(SimpleTestCase):
+    def test_sigue_tras_un_error_y_se_visita_cada_cinco_minutos(self):
+        with patch.object(send_reminders, 'send_due_reminders', side_effect=RuntimeError('mongo')) as send, \
+                patch.object(send_reminders.time, 'sleep', side_effect=[None] * 9 + [KeyboardInterrupt]), \
+                patch.dict('os.environ', {'WEBSITE_HOSTNAME': 'app.test'}), \
+                patch.object(send_reminders.requests, 'get',
+                             side_effect=send_reminders.requests.ConnectionError) as get, \
+                self.assertLogs(send_reminders.logger), self.assertRaises(KeyboardInterrupt):
+            send_reminders.Command().handle(loop=True)
+        self.assertEqual(send.call_count, 10)
+        self.assertEqual([c.args[0] for c in get.call_args_list], ['https://app.test/api/health/'] * 2)
 
 
 class AppointmentApiTests(SimpleTestCase):
