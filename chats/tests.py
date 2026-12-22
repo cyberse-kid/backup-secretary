@@ -11,7 +11,9 @@ from chats.views import webhook as webhook_view
 from chats.repository import (
     create_interaction,
     is_recent_outgoing,
+    is_contact_paused,
     list_tenant_contacts,
+    pause_contact,
     remember_outgoing,
     resume_contact,
     update_bot_response,
@@ -243,6 +245,23 @@ class WhatsAppControlCommandTests(SimpleTestCase):
 
 
 class PauseRepositoryTests(SimpleTestCase):
+    def test_timed_pause_expires_and_fixed_pause_clears_expiry(self):
+        saved, queries = [], []
+        collection = SimpleNamespace(
+            update_one=lambda q, u, upsert: saved.append(u['$set']) or SimpleNamespace(upserted_id=1),
+            find_one=lambda q: queries.append(q),
+        )
+        with patch('chats.repository.col', return_value=collection):
+            pause_contact('default', '984008465', minutes=60)
+            pause_contact('default', '984008465')
+            is_contact_paused('default', '984008465')
+
+        self.assertEqual((saved[0]['paused_until'] - saved[0]['paused_at']).seconds // 60, 60)
+        self.assertIsNone(saved[1]['paused_until'])
+        self.assertEqual(queries[0]['phone'], '984008465')
+        self.assertEqual(queries[0]['$or'][0], {'paused_until': None})
+        self.assertIn('$gt', queries[0]['$or'][1]['paused_until'])
+
     def test_resume_contact_also_removes_linked_lid(self):
         queries = []
 
@@ -317,6 +336,18 @@ class TenantContactsRepositoryTests(SimpleTestCase):
         self.assertTrue(contacts[0]['paused'])
         self.assertEqual(contacts[0]['message_count'], 3)
         self.assertTrue(contacts[0]['is_lead'])
+
+    def test_fixed_pause_wins_over_timed_pause(self):
+        doc = {'_id': 'default_+56984008465', 'sender_phone': '+56984008465'}
+        fixed = {'phone': '984008465', 'paused_until': None}
+        timed = {'phone': '1@lid', 'linked_phone': '984008465', 'paused_until': 'luego'}
+        collection = SimpleNamespace(aggregate=lambda *a, **k: iter([dict(doc)]))
+        for pauses, expected in (([fixed, timed], None), ([timed, fixed], None), ([timed], 'luego')):
+            with patch('chats.repository.col', return_value=collection), \
+                    patch('chats.repository.list_paused_contacts', return_value=pauses):
+                contact = list_tenant_contacts('default')[0]
+            self.assertTrue(contact['paused'])
+            self.assertEqual(contact['paused_until'], expected)
 
     def test_contacts_list_marks_active_contacts(self):
         aggregated = [{
@@ -410,6 +441,38 @@ class ContactApiTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(paused, ['yo 🤫'])
+
+    def test_pause_endpoint_validates_minutes(self):
+        for minutes, status in ((60, 200), (0, 400), (1441, 400), ('60', 400), (True, 400)):
+            with patch.object(contacts_view, 'pause_contact') as pause:
+                request = self._request('post', '/api/contacts/pause/', {
+                    'contact_phone': '+56984008465', 'minutes': minutes})
+                response = views.ContactPauseView.as_view()(request)
+            self.assertEqual(response.status_code, status, minutes)
+            self.assertEqual(pause.called, status == 200)
+
+    def test_messages_and_reset_are_scoped_to_the_tenant(self):
+        queries = []
+
+        class Cursor(list):
+            def sort(self, *a): return self
+            def limit(self, n): return self
+
+        when = SimpleNamespace(isoformat=lambda: '2026-11-06T14:00:00')
+        collection = SimpleNamespace(
+            find=lambda q, fields: queries.append(q) or Cursor([
+                {'_id': 'b', 'created_at': when}, {'_id': 'a', 'created_at': when}]),
+            update_many=lambda q, u: queries.append(q) or SimpleNamespace(matched_count=0),
+        )
+        with patch('chats.repository.col', return_value=collection):
+            messages = views.ContactMessagesView.as_view()(
+                self._request('get', '/api/contacts/messages/?session_id=otro_1', {}))
+            reset = views.ContactResetView.as_view()(
+                self._request('post', '/api/contacts/reset/', {'session_id': 'otro_1'}))
+
+        self.assertEqual([m['_id'] for m in messages.data['results']], ['a', 'b'])
+        self.assertEqual(reset.status_code, 404)
+        self.assertEqual(queries, [{'tenant_id': 'default', 'session_id': 'otro_1'}] * 2)
 
     def test_pause_endpoint_requires_a_reference(self):
         with patch.object(contacts_view, 'pause_contact') as pause_contact:

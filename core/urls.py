@@ -17,6 +17,8 @@ from chats.views import (
     HealthView,
     RegisterDeviceView,
     ContactListView,
+    ContactMessagesView,
+    ContactResetView,
     ContactPauseView,
     ContactResumeView,
     MetaWebhookView,
@@ -62,6 +64,8 @@ urlpatterns = [
     # Contactos — pausar/reactivar el bot por contacto
     path('api/dashboard/',         DashboardView.as_view()),
     path('api/contacts/',          ContactListView.as_view()),
+    path('api/contacts/messages/', ContactMessagesView.as_view()),
+    path('api/contacts/reset/',    ContactResetView.as_view()),
     path('api/contacts/pause/',    ContactPauseView.as_view()),
     path('api/contacts/resume/',   ContactResumeView.as_view()),
 

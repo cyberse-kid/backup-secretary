@@ -77,14 +77,24 @@ def reset_sessions(tenant_id: str, session_ids) -> int:
 PAUSE_COLLECTION = 'chat_pauses'
 
 
+def _active_pauses(tenant_id: str) -> dict:
+    """Filtro de pausas vigentes: las fijas (sin paused_until) y las que no vencen aún."""
+    return {
+        'tenant_id': tenant_id,
+        '$or': [{'paused_until': None}, {'paused_until': {'$gt': _now()}}],
+    }
+
+
 def pause_contact(tenant_id: str, phone: str, display_phone: str = '',
-                  linked_phone: str = '') -> bool:
+                  linked_phone: str = '', minutes: int = None) -> bool:
     """
     Pausa el bot para un contacto (el negocio responde manualmente).
 
     `linked_phone` permite relacionar un identificador opaco (nombre o LID)
     con el teléfono escrito en el comando, para poder reactivarlo después con
     `#start <teléfono>`.
+
+    Con `minutes` la pausa vence sola; sin él dura hasta reactivar al contacto.
 
     Devuelve True si el contacto no estaba pausado antes.
     """
@@ -93,6 +103,7 @@ def pause_contact(tenant_id: str, phone: str, display_phone: str = '',
         'phone':         phone,
         'display_phone': display_phone or phone,
         'paused_at':     _now(),
+        'paused_until':  _now() + timedelta(minutes=minutes) if minutes else None,
     }
     if linked_phone:
         fields['linked_phone'] = linked_phone
@@ -124,15 +135,15 @@ def is_contact_paused(tenant_id: str, phone: str) -> bool:
     if not phone:
         return False
     return col(PAUSE_COLLECTION).find_one({
-        'tenant_id': tenant_id,
-        'phone':     phone,
+        **_active_pauses(tenant_id),
+        'phone': phone,
     }) is not None
 
 
 def list_paused_contacts(tenant_id: str) -> list:
     cursor = (
         col(PAUSE_COLLECTION)
-        .find({'tenant_id': tenant_id})
+        .find(_active_pauses(tenant_id))
         .sort('paused_at', -1)
     )
     return list(cursor)
@@ -171,12 +182,13 @@ def list_tenant_contacts(tenant_id: str, limit: int = 200) -> list:
         {'$limit': limit},
     ]
 
-    paused_keys = set()
+    paused_keys = {}  # clave -> vencimiento (None = pausa fija, que manda sobre la temporal)
     for doc in list_paused_contacts(tenant_id):
         for field in ('phone', 'linked_phone'):
             key = doc.get(field)
             if key:
-                paused_keys.add(key)
+                until = doc.get('paused_until')
+                paused_keys[key] = until and paused_keys.get(key, until)
 
     contacts = []
     for doc in col(COLLECTION).aggregate(pipeline, allowDiskUse=True):
@@ -190,6 +202,7 @@ def list_tenant_contacts(tenant_id: str, limit: int = 200) -> list:
             'message_count': doc.get('message_count', 0),
             'last_activity': doc.get('last_activity'),
             'paused':        bool(key) and key in paused_keys,
+            'paused_until':  paused_keys.get(key),
         }
         contacts.append(contact)
     return contacts
@@ -401,7 +414,7 @@ def dashboard_stats(tenant_id: str, days: int) -> dict:
     ]
     result = list(col(COLLECTION).aggregate(pipeline, allowDiskUse=True))
     raw = result[0] if result else {}
-    paused_now = col(PAUSE_COLLECTION).count_documents({'tenant_id': tenant_id})
+    paused_now = col(PAUSE_COLLECTION).count_documents(_active_pauses(tenant_id))
     return build_dashboard(days, first_day, raw, paused_now)
 
 
@@ -446,11 +459,38 @@ def get_session_history(session_id: str, limit: int = 10) -> list:
     """Últimos N mensajes de una sesión — contexto para Groq."""
     cursor = (
         col(COLLECTION)
-        .find({'session_id': session_id}, {'_id': 0, 'text_content': 1, 'bot_response': 1, 'created_at': 1})
+        .find({'session_id': session_id, 'context_reset': {'$ne': True}}, {'_id': 0, 'text_content': 1, 'bot_response': 1, 'created_at': 1})
         .sort('created_at', -1)
         .limit(limit)
     )
     return list(reversed(list(cursor)))
+
+
+def list_session_messages(tenant_id: str, session_id: str, limit: int = 200) -> list:
+    """Últimos N mensajes de un contacto del tenant, del más antiguo al más nuevo."""
+    cursor = (
+        col(COLLECTION)
+        .find(
+            {'tenant_id': tenant_id, 'session_id': session_id},
+            {'text_content': 1, 'bot_response': 1, 'message_type': 1,
+             'created_at': 1, 'context_reset': 1},
+        )
+        .sort('created_at', -1)
+        .limit(limit)
+    )
+    return list(reversed(list(cursor)))
+
+
+def reset_context(tenant_id: str, session_id: str) -> bool:
+    """
+    El bot olvida lo conversado sin borrar mensajes ni leads (a diferencia de
+    reset_session). Devuelve False si el tenant no tiene esa conversación.
+    """
+    result = col(COLLECTION).update_many(
+        {'tenant_id': tenant_id, 'session_id': session_id},
+        {'$set': {'context_reset': True}},
+    )
+    return result.matched_count > 0
 
 
 def save_webhook_event(payload: dict) -> None:

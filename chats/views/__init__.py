@@ -52,7 +52,9 @@ from .audio import (
 )
 from .contacts import (
     ContactListView,
+    ContactMessagesView,
     ContactPauseView,
+    ContactResetView,
     ContactResumeView,
 )
 from .dashboard import (
