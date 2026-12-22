@@ -203,7 +203,7 @@ Lo que se pierde en F1, y por que se acepta mientras no hay trafico:
 | Limite | Efecto | Cuando importa |
 |---|---|---|
 | 60 min de CPU al dia | Al agotarse responde 403 hasta la medianoche UTC | Sirviendo clientes |
-| Sin Always On | Se duerme a los ~20 min; arranque en frio de 20-30 s | Sirviendo clientes |
+| Sin Always On | Se duerme a los ~20 min; arranque en frio de 20-30 s. Lo evita el ping de `.github/workflows/keep-awake.yml`: borrarlo al pasar a B1 con Always On | Sirviendo clientes |
 | 1 GB de disco | Suficiente (el artefacto son ~178 KB) | Nunca |
 | Sin deployment slots | Hay que borrarlos antes de bajar de tier | Solo al migrar |
 
