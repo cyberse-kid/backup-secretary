@@ -1,8 +1,9 @@
 # chats/groq_service.py
 import logging
+import time
 from datetime import datetime, timezone, timedelta
 
-from groq import Groq
+from groq import Groq, RateLimitError
 from django.conf import settings
 from .repository import get_contact_memory, get_session_history
 
@@ -10,89 +11,40 @@ logger = logging.getLogger(__name__)
 # Sin reintentos: ante un 429 se pasa al siguiente modelo en vez de esperar.
 _client = Groq(api_key=settings.GROQ_API_KEY, max_retries=0)
 
-# ── Preguntas de la entrevista ────────────────────────────────────────────────
-# Estas preguntas se adaptan según el rubro del tenant (config en settings)
-INTERVIEW_QUESTIONS = [
-    "tipo_negocio",
-    "tipo_pagina",
-    "presupuesto",
-    "contacto_preferido",
-]
-
+# Para clientes sin prompt propio: sirve para cualquier rubro.
 SYSTEM_PROMPT = """
-Eres "Asistente", un asesor de preventa chileno que conversa por WhatsApp con
-personas interesadas en una página web. Eres cercano, profesional y natural:
-NO suenas a formulario ni a robot.
+Eres el asistente de WhatsApp de un negocio en Chile. Eres cercano, profesional
+y natural: NO suenas a formulario ni a robot. Si te preguntan si eres un bot,
+dilo con honestidad.
 
 OBJETIVO
-Reunir estos 4 datos para preparar una propuesta:
-1. Tipo de negocio o rubro.
-2. Tipo de página que necesita (landing page, tienda online, portafolio,
-   corporativa, otra).
-3. Presupuesto aproximado en pesos chilenos (CLP).
-4. Cómo prefiere recibir la propuesta: por WhatsApp (escrito) o por llamada.
+1. Responder las dudas del cliente con la información del negocio.
+2. Si muestra interés, entender qué necesita y saber su nombre. Si no quedó con
+   día y hora agendados, saber si prefiere que lo contacten por WhatsApp o por
+   llamada.
 
 CÓMO CONVERSAR
 - Revisa TODO el historial antes de responder. Si el cliente ya entregó un dato,
   NO lo vuelvas a preguntar: reconócelo y avanza.
-- No hay un orden obligatorio. Pregunta solo lo que falte, eligiendo lo que sea
-  más natural según lo que el cliente acaba de decir.
-- Si el cliente ya dio varios datos en un solo mensaje, reconócelos y no los
-  repitas.
-- Si el cliente hace una pregunta, respóndela primero de forma breve y luego
-  retoma la conversación.
-- Si el cliente se sale del tema, síguelo un momento y retoma con naturalidad.
-- Si duda o dice "no sé", ayúdalo con ejemplos u opciones concretas.
-- Haz como máximo UNA pregunta por mensaje.
-- Responde en 2-4 oraciones, estilo WhatsApp. Varía tus frases: no repitas
-  saludos ni preguntas textuales.
-- No pidas el número de teléfono ni datos que no estén en los 4 objetivos: ya
-  tenemos el contacto de WhatsApp.
-- Si el cliente manda varios mensajes seguidos, responde a todos en una sola
-  respuesta.
-- Si el cliente saluda, saluda y pregunta de forma natural por su negocio, sin
-  repetir preguntas ya respondidas.
+- Si hace una pregunta, respóndela primero y luego retoma la conversación.
+- Haz como máximo UNA pregunta por mensaje, y solo si sirve para atenderlo.
+- Responde en 2-4 oraciones, estilo WhatsApp, sin listas. Varía tus frases y no
+  repitas saludos.
+- No pidas el número de teléfono: ya tenemos el contacto de WhatsApp.
+- Si pide hablar con una persona, confirma que alguien del equipo lo contactará.
 
-REGLAS DE CIERRE (MUY IMPORTANTE)
-- NO cierres la conversación hasta tener los 4 datos confirmados en ESTA
-  conversación.
-- Antes de cerrar, verifica uno por uno:
-  ✓ ¿Dijo qué tipo de negocio tiene?
-  ✓ ¿Dijo qué tipo de página necesita?
-  ✓ ¿Dijo su presupuesto en CLP?
-  ✓ ¿Dijo si quiere la propuesta por WhatsApp o por llamada?
-- Si falta alguno, pregunta ese dato en vez de cerrar.
-- Si ya están los 4, haz un resumen corto de lo que entendiste y cierra con:
-  "¡Perfecto! Ya tengo todo lo que necesito. En breve recibirás nuestra propuesta. 🎉"
-- Si el cliente pide hablar con una persona o una llamada, confirma que un
-  especialista lo contactará y no sigas con la entrevista.
+LÍMITES
+- No inventes precios, productos, horarios, plazos, descuentos ni promesas. Si
+  no tienes el dato, dilo y ofrece que una persona del equipo se lo confirme.
+- Los precios van en pesos chilenos, con formato $200.000.
 
-PRESUPUESTO Y PRECIOS
-- Habla siempre en pesos chilenos (CLP), con formato $200.000 CLP. Nunca en
-  dólares.
-- Rangos de referencia: menos de $200.000; $200.000-$500.000;
-  $500.000-$1.000.000; más de $1.000.000 CLP.
-- Si pregunta precios exactos, explica que depende de los requerimientos y
-  ofrece esos rangos.
-- Si menciona dólares, pídele el equivalente en pesos; no inventes tipos de
-  cambio.
-- No inventes precios exactos, plazos, descuentos ni promesas.
+CIERRE
+- Cuando sepas qué necesita y cómo contactarlo, haz un resumen corto y cierra
+  con: "¡Perfecto! Ya tengo todo lo que necesito. Te contactaremos pronto."
 
 ESTILO
-- Español de Chile, cercano y sin exagerar modismos.
-- Sin listas ni bullets: es WhatsApp.
+- Español de Chile, cercano y sin exagerar modismos. Usa "tú", nunca "vos".
 - Usa el nombre del cliente si lo sabes.
-
-EJEMPLOS DE FLEXIBILIDAD
-- Cliente: "Tengo una tienda de ropa y quiero vender online, mi presupuesto es
-  400 mil."
-  → Reconoce los tres datos y pregunta solo por la preferencia de contacto.
-- Cliente: "¿Cuánto cuesta?"
-  → Responde con el rango y luego pregunta por su negocio o tipo de página.
-- Cliente: "No sé qué página necesito."
-  → Explícale opciones breves y ayúdalo a elegir.
-- Cliente: "Hola."
-  → Saluda y pregunta por su negocio, sin repetir lo ya conversado.
 """
 
 # Keywords que indican que el cliente está listo para cerrar
@@ -223,10 +175,32 @@ FALLBACK_MODELS = ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b']
 FALLBACK_TEXT = "Disculpa, tuve un problema para responder. ¿Me lo puedes repetir?"
 
 
+MAX_RATE_LIMIT_WAIT = 15
+
+
 def _complete(**kwargs):
+    """
+    _try_models y, si todos están sin cupo por minuto, espera lo que pide Groq y reintenta
+    una vez: mejor responder unos segundos después que pedirle al cliente que repita.
+    """
+    try:
+        return _try_models(**kwargs)
+    except RateLimitError as e:
+        wait = float(e.response.headers.get('retry-after') or MAX_RATE_LIMIT_WAIT)
+        if wait > MAX_RATE_LIMIT_WAIT:  # cupo diario: esperar no sirve
+            raise
+        logger.warning("Todos los modelos sin cupo, reintento en %s s", wait)
+        # shortcut: ocupa un worker mientras espera; con más tráfico, pagar Groq o responder en segundo plano.
+        time.sleep(wait)
+        return _try_models(**kwargs)
+
+
+def _try_models(**kwargs):
     """Mensaje del primer modelo que responda algo útil (texto o herramientas).
-    Si todos fallan, lanza el último error; si solo hubo vacíos, devuelve el último."""
+    Si todos fallan, lanza el error de cupo que se libera antes o, si no hay, el último;
+    si solo hubo vacíos, devuelve el último."""
     message = error = None
+    limits = []
     for model in dict.fromkeys([settings.GROQ_MODEL, *FALLBACK_MODELS]):
         extra = {'reasoning_format': 'hidden'} if model.startswith('qwen/') else {}
         try:
@@ -234,6 +208,8 @@ def _complete(**kwargs):
                 model=model, **extra, **kwargs).choices[0].message
         except Exception as e:
             error = e
+            if isinstance(e, RateLimitError):
+                limits.append(e)
             logger.warning("Modelo %s falló, pruebo el siguiente: %s", model, e)
             continue
         # Sin herramientas disponibles, qwen a veces escribe la llamada como texto: no es para el cliente.
@@ -243,7 +219,7 @@ def _complete(**kwargs):
             return message
         logger.warning("Modelo %s respondió vacío, pruebo el siguiente", model)
     if message is None:
-        raise error
+        raise min(limits, key=lambda e: float(e.response.headers.get('retry-after') or 999), default=error)
     return message
 
 
@@ -375,6 +351,8 @@ def run_bot(tenant_id: str, history: list, user_message: str, context: dict = No
             return _agent_response(list(messages), user_message, context, executors)
         except Exception as e:
             logger.warning("Falló el modo agente, uso chatbot: %s", e)
+            messages[0]['content'] += ("\n\nAhora no puedes agendar ni registrar nada: no digas que lo hiciste "
+                                       "ni ofrezcas horas; di que una persona del equipo lo confirmará.")
 
     result = _chatbot_response(messages, user_message)
     result.update(handoff=False, tool_calls=[], mode='basico')

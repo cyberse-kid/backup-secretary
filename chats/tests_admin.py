@@ -158,7 +158,7 @@ class TestChatTests(SimpleTestCase):
     def test_sin_efectos_y_con_traza(self):
         client = MagicMock()
         client.chat.completions.create.side_effect = [
-            _completion(tool_calls=[_tool_call('registrar_lead', {'rubro': 'ropa'}),
+            _completion(tool_calls=[_tool_call('registrar_lead', {'interes': 'ropa'}),
                                     _tool_call('derivar_a_humano', {})]),
             _completion('Listo'),
         ]

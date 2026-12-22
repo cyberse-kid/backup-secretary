@@ -27,7 +27,7 @@ class AgentActionsTests(SimpleTestCase):
     def test_guarda_solo_las_acciones_exitosas(self):
         actions = agent_tools.agent_actions([
             {'name': 'solicitar_llamada', 'arguments': {'motivo': 'precio'}, 'result': {'ok': True}},
-            {'name': 'registrar_lead', 'arguments': {}, 'result': {'error': 'rubro es requerido'}},
+            {'name': 'registrar_lead', 'arguments': {}, 'result': {'error': 'interes es requerido'}},
             {'name': 'inventada', 'arguments': None, 'result': {'error': 'x'}},
         ])
         self.assertEqual(actions, [{'kind': 'llamada', 'arguments': '{"motivo": "precio"}'}])

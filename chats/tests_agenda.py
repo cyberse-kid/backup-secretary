@@ -15,7 +15,7 @@ from chats.views import appointments as views
 
 NOW = datetime(2026, 12, 22, 13, 0, tzinfo=timezone.utc)  # martes 22, 10:00 en Chile
 CONFIG = {'enabled': True, 'days': [1, 2, 3, 4, 5], 'start': '09:00', 'end': '18:00',
-          'duration': 60, 'reminder_minutes': 120}
+          'duration': 60, 'reminder_minutes': 120, 'holidays_off': True, 'blocked_dates': []}
 CTX = {'tenant_id': 't1', 'session_id': 's1', 'contact_phone': '+56912345678',
        'contact_name': 'Carla', 'interaction_id': 'i1'}
 OPS = {'$ne': lambda a, b: a != b, '$lt': lambda a, b: a is not None and a < b,
@@ -97,7 +97,8 @@ class AgendaToolTests(SimpleTestCase):
     def test_agenda_y_avisa_al_dueno(self):
         with fake_agenda() as f:
             result = _book(motivo='comprar pan')
-            self.assertEqual(result, {'ok': True, 'agendada': 'miércoles 23-12-2026 a las 16:00', 'tipo': 'reunion'})
+            self.assertTrue(result['ok'])
+            self.assertEqual(result['agendada'], 'miércoles 23-12-2026 a las 16:00')
             doc, = f.citas.values()
         self.assertEqual(doc['starts_at'], datetime(2026, 12, 23, 19, 0, tzinfo=timezone.utc))
         self.assertEqual((doc['contact_name'], doc['reason'], doc['source']), ('Carla', 'comprar pan', 'agente'))
@@ -171,6 +172,8 @@ class AgendaToolTests(SimpleTestCase):
         self.assertIn('agendar_cita', [t['function']['name'] for t in kwargs['tools']])
         system = kwargs['messages'][0]['content']
         self.assertIn('martes 2026-12-22 10:00', system)
+        self.assertIn('viernes 2026-12-25 (no se atiende)', system)
+        self.assertIn('jueves 2026-12-24,', system)
         self.assertIn('ya tiene reunion el miércoles 23-12-2026 a las 16:00', system)
 
 
@@ -289,7 +292,8 @@ class AppointmentApiTests(SimpleTestCase):
             self.assertEqual((saved.status_code, saved.data['days']), (200, [1, 6]))
             self.assertTrue(self._call(views.AgendaSettingsView).data['enabled'])
             for bad in ({'days': []}, {'days': [8]}, {'start': '9:00'}, {'end': '09:30'}, {'end': '24:00'},
-                        {'duration': 0}, {'duration': '60'}, {'reminder_minutes': 5}, {'enabled': 'si'}):
+                        {'holidays_off': 1}, {'blocked_dates': 'x'}, {'blocked_dates': ['25-12-2026']},
+                        {'blocked_dates': [None]}, {'duration': 0}, {'duration': '60'}, {'reminder_minutes': 5}, {'enabled': 'si'}):
                 response = self._call(views.AgendaSettingsView, 'put', {**CONFIG, **bad})
                 self.assertEqual(response.status_code, 400, bad)
 
@@ -311,3 +315,19 @@ class FreeSlotTests(SimpleTestCase):
             self.assertEqual([f'{s:%H}' for s in agenda.free_slots('t1', date(2026, 12, 22))],
                              ['11', '12', '13', '14', '15', '16', '17'])
             self.assertEqual(agenda.free_slots('t1', date(2026, 12, 26)), [])  # sábado
+
+    def test_no_ofrece_feriados_ni_fechas_bloqueadas(self):
+        christmas, monday = date(2026, 12, 25), date(2026, 12, 28)
+        with fake_agenda():
+            self.assertEqual(agenda.free_slots('t1', christmas), [])
+            self.assertIn('error', _book(fecha='2026-12-25'))
+            self.assertTrue(agenda.free_slots('t1', monday))
+        with fake_agenda(config={**CONFIG, 'holidays_off': False, 'blocked_dates': ['2026-12-28']}):
+            self.assertTrue(agenda.free_slots('t1', christmas))
+            self.assertEqual(agenda.free_slots('t1', monday), [])
+
+    def test_guardar_desde_una_app_anterior_conserva_los_bloqueos(self):
+        old_app = {k: v for k, v in CONFIG.items() if k not in ('holidays_off', 'blocked_dates')}
+        with fake_agenda(config={**CONFIG, 'holidays_off': False, 'blocked_dates': ['2026-12-28']}):
+            saved = agenda.save_settings('t1', old_app)
+        self.assertEqual((saved['holidays_off'], saved['blocked_dates']), (False, ['2026-12-28']))

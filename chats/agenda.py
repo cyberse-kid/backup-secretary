@@ -6,6 +6,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+import holidays
 from django.conf import settings
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
@@ -22,10 +23,13 @@ KINDS = ('llamada', 'reunion')
 STATUSES = ('agendada', 'realizada', 'cancelada')
 WEEKDAYS = ('lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo')
 MAX_DAYS_AHEAD = 60
+MAX_BLOCKED_DATES = 200
+HOLIDAYS = holidays.country_holidays('CL')
 # Apagada hasta que el dueño guarde su horario: el bot no ofrece horas que nadie definió.
 DEFAULT_SETTINGS = {
     'enabled': False, 'days': [1, 2, 3, 4, 5], 'start': '09:00', 'end': '18:00',
     'duration': 60, 'reminder_minutes': 120,
+    'holidays_off': True, 'blocked_dates': [],
 }
 
 
@@ -53,12 +57,24 @@ def get_settings(tenant_id: str) -> dict:
     return {k: doc.get(k, default) for k, default in DEFAULT_SETTINGS.items()}
 
 
-def clean_settings(data) -> dict:
-    """Valida el horario completo. Lanza ValueError con el motivo."""
+def clean_settings(data, current: dict = DEFAULT_SETTINGS) -> dict:
+    """
+    Valida el horario completo. Lanza ValueError con el motivo.
+    holidays_off y blocked_dates son opcionales (apps anteriores no los envían): se conservan los de `current`.
+    """
     if not isinstance(data, dict):
         raise ValueError('Formato inválido')
-    if type(data.get('enabled')) is not bool:
-        raise ValueError('enabled debe ser true o false')
+    data = {**{k: current[k] for k in ('holidays_off', 'blocked_dates')}, **data}
+    for key in ('enabled', 'holidays_off'):
+        if type(data.get(key)) is not bool:
+            raise ValueError(f'{key} debe ser true o false')
+    blocked = data['blocked_dates']
+    if not isinstance(blocked, list) or len(blocked) > MAX_BLOCKED_DATES:
+        raise ValueError(f'blocked_dates debe ser una lista de hasta {MAX_BLOCKED_DATES} fechas')
+    try:
+        blocked = sorted({date.fromisoformat(d).isoformat() for d in blocked})
+    except (TypeError, ValueError):
+        raise ValueError('blocked_dates debe tener fechas AAAA-MM-DD') from None
     days = data.get('days')
     if not isinstance(days, list) or not days or any(type(d) is not int or not 1 <= d <= 7 for d in days):
         raise ValueError('days debe tener al menos un día, de 1 (lunes) a 7 (domingo)')
@@ -70,11 +86,11 @@ def clean_settings(data) -> dict:
             raise ValueError(f'{key} debe ser un entero de {low} a {high}')
     if _minutes(data['start']) + data['duration'] > _minutes(data['end']):
         raise ValueError('En ese horario no cabe ninguna cita')
-    return {**{k: data[k] for k in DEFAULT_SETTINGS}, 'days': sorted(set(days))}
+    return {**{k: data[k] for k in DEFAULT_SETTINGS}, 'days': sorted(set(days)), 'blocked_dates': blocked}
 
 
 def save_settings(tenant_id: str, data) -> dict:
-    clean = clean_settings(data)
+    clean = clean_settings(data, get_settings(tenant_id))
     col(SETTINGS).update_one({'_id': tenant_id}, {'$set': clean}, upsert=True)
     return clean
 
@@ -167,10 +183,15 @@ def next_for_contact(tenant_id: str, session_id: str):
     }, sort=[('starts_at', 1)])
 
 
+def is_closed(day: date, config: dict) -> bool:
+    return (day.isoweekday() not in config['days'] or day.isoformat() in config['blocked_dates']
+            or (config['holidays_off'] and day in HOLIDAYS))
+
+
 def free_slots(tenant_id: str, day: date, config: dict = None, ignore_id: str = '') -> list:
     """Horas de inicio libres (datetime en hora de Chile) para un día."""
     config = config or get_settings(tenant_id)
-    if day.isoweekday() not in config['days']:
+    if is_closed(day, config):
         return []
     midnight = datetime(day.year, day.month, day.day, tzinfo=TZ)
     busy = [(_utc(d['starts_at']), _utc(d['ends_at'])) for d in col(APPOINTMENTS).find({
@@ -218,12 +239,14 @@ def agenda_prompt(tenant_id: str, session_id: str) -> str:
     now = _now().astimezone(TZ)
     # El modelo se equivoca al calcular fechas: se le dan ya resueltas.
     calendar = ', '.join(
-        f'{WEEKDAYS[d.weekday()]} {d}' for d in (now.date() + timedelta(days=i) for i in range(1, 8)))
+        f"{WEEKDAYS[d.weekday()]} {d}{' (no se atiende)' if is_closed(d, config) else ''}" for d in (now.date() + timedelta(days=i) for i in range(1, 8)))
     text = (
         f"\n\nAGENDA\n- Ahora es {WEEKDAYS[now.weekday()]} {now:%Y-%m-%d %H:%M} (hora de Chile). "
         f"Próximos días: {calendar}.\n"
-        "- Si el cliente quiere una reunión o una llamada con día y hora, usa agendar_cita; "
-        "si no dijo la hora, usa consultar_horas_libres y ofrécele dos o tres.\n"
+        "- Si el cliente quiere juntarse o que lo llamen y no ha dicho la hora, usa "
+        "consultar_horas_libres y ofrécele dos o tres. No propongas días en que no se atiende.\n"
+        "- Apenas el cliente diga día y hora, tu primera acción es agendar_cita, antes de "
+        "preguntar cualquier otra cosa.\n"
         "- Nunca digas que algo quedó agendado, cambiado o cancelado si la herramienta no "
         "respondió ok. Al confirmar, repite el día y la hora.\n"
     )

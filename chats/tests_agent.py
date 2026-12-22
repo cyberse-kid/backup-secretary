@@ -3,6 +3,7 @@ from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import patch, MagicMock
 
+import httpx
 from django.test import SimpleTestCase
 
 import notifications.fcm_service  # noqa: F401  (el patch lo necesita importado)
@@ -47,8 +48,8 @@ def _run(side_effect, context=CTX, enabled=True, message='hola'):
 
 class AgentLoopTests(SimpleTestCase):
     def test_registrar_lead_completo(self):
-        args = {'rubro': 'ropa', 'tipo_pagina': 'tienda',
-                'presupuesto': '400000', 'preferencia_contacto': 'whatsapp'}
+        args = {'interes': 'tienda online', 'rubro': 'ropa', 'presupuesto': '400000',
+                'preferencia_contacto': 'whatsapp', 'completo': True}
         result, client, set_lead, _ = _run([
             _completion(tool_calls=[_tool_call('registrar_lead', args)]),
             _completion('Perfecto'),
@@ -64,7 +65,7 @@ class AgentLoopTests(SimpleTestCase):
 
     def test_registrar_lead_parcial_no_completa(self):
         result, *_ = _run([
-            _completion(tool_calls=[_tool_call('registrar_lead', {'rubro': 'ropa'})]),
+            _completion(tool_calls=[_tool_call('registrar_lead', {'interes': 'pan por mayor'})]),
             _completion('ok'),
         ])
         self.assertTrue(result['is_lead'])
@@ -108,6 +109,8 @@ class AgentLoopTests(SimpleTestCase):
 
     def test_groq_falla_cae_a_chatbot(self):
         result, client, *_ = _run([RuntimeError('boom')] * 3 + [_completion('Respuesta chatbot')])
+        self.assertIn('no puedes agendar',
+                      client.chat.completions.create.call_args.kwargs['messages'][0]['content'])
         self.assertEqual(result['response'], 'Respuesta chatbot')
         self.assertFalse(result['handoff'])
         self.assertNotIn('tools', client.chat.completions.create.call_args.kwargs)
@@ -133,6 +136,19 @@ class AgentLoopTests(SimpleTestCase):
             calls = [c.kwargs for c in client.chat.completions.create.call_args_list]
             self.assertEqual(calls[2]['model'], groq_service.FALLBACK_MODELS[0])
             self.assertIs(calls[2]['messages'], calls[1]['messages'])  # mismo hilo
+
+    def test_sin_cupo_por_minuto_espera_y_reintenta(self):
+        def limit(seconds):
+            return groq_service.RateLimitError('429', body=None, response=httpx.Response(
+                429, headers={'retry-after': str(seconds)}, request=httpx.Request('POST', 'http://x')))
+        with patch.object(groq_service.time, 'sleep') as sleep:
+            result, *_ = _run([limit(12), limit(3), limit(9), _completion('Hola')])
+            sleep.assert_called_once_with(3)
+            self.assertEqual((result['response'], result['mode']), ('Hola', 'agente'))
+            sleep.reset_mock()
+            with self.assertRaises(groq_service.RateLimitError):  # cupo diario: no espera
+                _run([limit(3600)] * 6)
+            sleep.assert_not_called()
 
     def test_llamada_escrita_como_texto_no_llega_al_cliente(self):
         leak = '<tool_call>\n<function=agendar_cita>\n</tool_call>'
@@ -213,12 +229,13 @@ class ContactMemoryTests(SimpleTestCase):
         remember.assert_called_once()
         self.assertEqual(remember.call_args.args, (CTX['tenant_id'], CTX['session_id']))
         self.assertEqual(len(remember.call_args.kwargs['fact']), agent_tools.MAX_FACT_CHARS)
+        self.assertEqual(agent_tools._fact('N/A'), '')
 
     def test_registrar_lead_guarda_otros_datos_en_la_ficha(self):
         with patch.object(agent_tools, 'remember_contact') as remember, \
                 patch.object(agent_tools, 'set_lead_data') as set_lead:
             agent_tools.execute_tool(
-                'registrar_lead', {'rubro': 'café', 'otros_datos': ' Se llama  Carla '}, CTX)
+                'registrar_lead', {'interes': 'página web', 'otros_datos': ' Se llama  Carla '}, CTX)
         self.assertEqual(remember.call_args.kwargs['fact'], 'Se llama Carla')
         self.assertEqual(remember.call_args.kwargs['lead'], set_lead.call_args.args[1])
 

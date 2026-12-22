@@ -29,11 +29,11 @@ class RequestIdMiddlewareTests(SimpleTestCase):
 
     def test_log_sin_query_string_y_resetea_contexto(self, *_):
         with self.assertLogs('request', level='INFO') as cm:
-            self.client.get('/api/health/?secret=1234', HTTP_X_REQUEST_ID='rid1')
+            self.client.get('/api/health/?secret=valor-secreto', HTTP_X_REQUEST_ID='rid1')
         rec = cm.records[0]
         self.assertEqual(rec.path, '/api/health/')
         self.assertEqual(rec.method, 'GET')
-        self.assertNotIn('1234', json.dumps(rec.__dict__, default=str))
+        self.assertNotIn('valor-secreto', json.dumps(rec.__dict__, default=str))
         self.assertIsNone(request_id_var.get())
 
 

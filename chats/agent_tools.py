@@ -12,9 +12,8 @@ from .repository import remember_contact, set_lead_data
 
 logger = logging.getLogger(__name__)
 
-TIPOS_PAGINA = ['landing', 'tienda', 'portafolio', 'corporativa', 'otra']
 MAX_FACT_CHARS = 160
-LEAD_FIELDS = ['rubro', 'tipo_pagina', 'presupuesto', 'preferencia_contacto']
+CONTACT_PREFERENCES = ['whatsapp', 'llamada']
 
 TOOLS = [
     {
@@ -28,10 +27,13 @@ TOOLS = [
             'parameters': {
                 'type': 'object',
                 'properties': {
-                    'rubro': {'type': 'string', 'description': 'Tipo de negocio o rubro'},
-                    'tipo_pagina': {'type': 'string', 'enum': TIPOS_PAGINA},
-                    'presupuesto': {'type': 'string', 'description': 'Presupuesto aproximado en CLP'},
-                    'preferencia_contacto': {'type': 'string', 'enum': ['whatsapp', 'llamada']},
+                    'interes': {
+                        'type': 'string',
+                        'description': 'Qué producto o servicio quiere y para qué, en una frase',
+                    },
+                    'rubro': {'type': 'string', 'description': 'Negocio del cliente, solo si lo mencionó'},
+                    'presupuesto': {'type': 'string', 'description': 'En CLP, solo si lo mencionó'},
+                    'preferencia_contacto': {'type': 'string', 'enum': CONTACT_PREFERENCES},
                     # Aquí y no solo en recordar_dato: el modelo suele usar una herramienta por turno.
                     'otros_datos': {
                         'type': 'string',
@@ -40,8 +42,12 @@ TOOLS = [
                             'horario en que puede, preferencias. Ej: "Se llama Carla, contesta en la tarde"'
                         ),
                     },
+                    'completo': {
+                        'type': 'boolean',
+                        'description': 'true solo si ya tienes todos los datos que tus instrucciones piden reunir',
+                    },
                 },
-                'required': ['rubro'],
+                'required': ['interes'],
             },
         },
     },
@@ -160,36 +166,24 @@ AGENDA_TOOLS = [
 
 
 def _fact(value) -> str:
-    return ' '.join(str(value or '').split())[:MAX_FACT_CHARS]
+    text = ' '.join(str(value or '').split())[:MAX_FACT_CHARS]
+    # El modelo a veces rellena el campo cuando no hay nada que guardar.
+    return '' if text.lower().strip('.') in ('n/a', 'na', 'ninguno', 'ninguna', 'nada', '-') else text
 
 
 def _registrar_lead(ctx, args, dry=False):
-    rubro = str(args.get('rubro') or '').strip()
-    if not rubro:
-        return {'error': 'rubro es requerido'}
-    tipo = str(args.get('tipo_pagina') or '').strip().lower()
-    if tipo and tipo not in TIPOS_PAGINA:
-        return {'error': f'tipo_pagina debe ser uno de {TIPOS_PAGINA}'}
-    pref = str(args.get('preferencia_contacto') or '').strip().lower()
-    if pref and pref not in ('whatsapp', 'llamada'):
+    data = {k: str(args.get(k) or '').strip()
+            for k in ('interes', 'rubro', 'presupuesto', 'preferencia_contacto')}
+    if not data['interes']:
+        return {'error': 'interes es requerido'}
+    data['preferencia_contacto'] = data['preferencia_contacto'].lower()
+    if data['preferencia_contacto'] not in ('', *CONTACT_PREFERENCES):
         return {'error': 'preferencia_contacto debe ser whatsapp o llamada'}
-    data = {
-        'rubro': rubro,
-        'tipo_pagina': tipo,
-        'presupuesto': str(args.get('presupuesto') or '').strip(),
-        'preferencia_contacto': pref,
-    }
     if not dry:
         set_lead_data(ctx['interaction_id'], data)
         remember_contact(ctx['tenant_id'], ctx['session_id'],
                          fact=_fact(args.get('otros_datos')), lead=data)
-    faltan = [f for f in LEAD_FIELDS if not data[f]]
-    return {
-        'ok': True,
-        'is_lead': True,
-        'interview_complete': not faltan,
-        'faltan': faltan,
-    }
+    return {'ok': True, 'is_lead': True, 'interview_complete': args.get('completo') is True}
 
 
 def _solicitar_llamada(ctx, args):
@@ -301,7 +295,9 @@ def _agendar_cita(ctx, args, dry=False):
         except agenda.AgendaConflict:
             return busy()
         _notify_owner(doc, 'Cita cambiada' if current else 'Nueva cita', 'new_appointment')
-    return {'ok': True, 'agendada': agenda.describe(local), 'tipo': tipo}
+    when = agenda.describe(local)
+    return {'ok': True, 'agendada': when, 'tipo': tipo,
+            'instruccion': f'En tu respuesta confirma que quedó para el {when}'}
 
 
 def _cancelar_cita(ctx, args, dry=False):

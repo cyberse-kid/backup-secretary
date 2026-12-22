@@ -21,3 +21,4 @@ pytz
 requests
 sqlparse
 urllib3
+holidays
