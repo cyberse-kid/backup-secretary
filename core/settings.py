@@ -215,6 +215,9 @@ WHATSAPP_APP_SECRET = config('WHATSAPP_APP_SECRET', default='')
 WHATSAPP_ACCESS_TOKEN = config('WHATSAPP_ACCESS_TOKEN', default='')
 WHATSAPP_PHONE_NUMBER_ID = config('WHATSAPP_PHONE_NUMBER_ID', default='')
 WHATSAPP_GRAPH_VERSION = config('WHATSAPP_GRAPH_VERSION', default='v23.0')
+# Plantilla de recordatorio de citas aprobada en Meta ({{1}} nombre, {{2}} negocio, {{3}} fecha y hora).
+WHATSAPP_REMINDER_TEMPLATE = config('WHATSAPP_REMINDER_TEMPLATE', default='')
+WHATSAPP_TEMPLATE_LANGUAGE = config('WHATSAPP_TEMPLATE_LANGUAGE', default='es')
 # Tenant al que pertenecen los mensajes que llegan por la Cloud API.
 WHATSAPP_TENANT_ID = config('WHATSAPP_TENANT_ID', default='default')
 

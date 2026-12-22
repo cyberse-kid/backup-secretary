@@ -35,6 +35,16 @@ class Command(BaseCommand):
         e.create_index([('created_at', ASCENDING)],
                        name='echo_ttl', expireAfterSeconds=3600)
 
+        # Citas: el índice único impide dos vigentes a la misma hora aunque lleguen a la vez.
+        a = col('appointments')
+        a.create_index([('tenant_id', ASCENDING), ('starts_at', ASCENDING)],
+                       name='tenant_slot', unique=True,
+                       partialFilterExpression={'status': 'agendada'})
+        a.create_index([('tenant_id', ASCENDING), ('starts_at', ASCENDING), ('status', ASCENDING)],
+                       name='tenant_calendar')
+        a.create_index([('status', ASCENDING), ('remind_at', ASCENDING)],
+                       name='due_reminders')
+
         # Eventos crudos del webhook de Meta: se conservan 30 días.
         w = col('webhook_events')
         w.create_index([('received_at', ASCENDING)],

@@ -1,0 +1,313 @@
+import copy
+import json
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.contrib.auth.models import User
+from django.test import SimpleTestCase, override_settings
+from rest_framework.test import APIRequestFactory, force_authenticate
+
+import notifications.fcm_service  # noqa: F401  (el patch lo necesita importado)
+from chats import agenda, agent_tools, groq_service
+from chats.views import appointments as views
+
+NOW = datetime(2026, 12, 22, 13, 0, tzinfo=timezone.utc)  # martes 22, 10:00 en Chile
+CONFIG = {'enabled': True, 'days': [1, 2, 3, 4, 5], 'start': '09:00', 'end': '18:00',
+          'duration': 60, 'reminder_minutes': 120}
+CTX = {'tenant_id': 't1', 'session_id': 's1', 'contact_phone': '+56912345678',
+       'contact_name': 'Carla', 'interaction_id': 'i1'}
+OPS = {'$ne': lambda a, b: a != b, '$lt': lambda a, b: a is not None and a < b,
+       '$lte': lambda a, b: a is not None and a <= b, '$gt': lambda a, b: a is not None and a > b,
+       '$gte': lambda a, b: a is not None and a >= b}
+
+
+class FakeCollection:
+    """Lo mínimo de Mongo que usa la agenda."""
+    def __init__(self):
+        self.docs = {}
+
+    def _match(self, query):
+        def ok(doc):
+            return all(
+                all(OPS[op](doc.get(k), v) for op, v in cond.items()) if isinstance(cond, dict)
+                else doc.get(k) == cond for k, cond in query.items())
+        return [d for d in self.docs.values() if ok(d)]
+
+    def find(self, query):
+        found = [copy.deepcopy(d) for d in self._match(query)]
+
+        class Cursor(list):
+            def sort(self, key, _): return Cursor(sorted(self, key=lambda d: d[key]))
+        return Cursor(found)
+
+    def find_one(self, query, sort=None):
+        found = self.find(query)
+        found = found.sort(*sort[0]) if sort else found
+        return found[0] if found else None
+
+    def insert_one(self, doc):
+        self.docs[doc['_id']] = copy.deepcopy(doc)
+
+    def update_one(self, query, update, upsert=False):
+        found = self._match(query)
+        if not found and upsert:
+            found = [self.docs.setdefault(query['_id'], {'_id': query['_id']})]
+        for doc in found[:1]:
+            doc.update(update.get('$set', {}))
+            for key, value in update.get('$push', {}).items():
+                doc.setdefault(key, []).append(value)
+
+    def find_one_and_update(self, query, update, return_document=None):
+        found = self._match(query)
+        if not found:
+            return None
+        self.update_one({'_id': found[0]['_id']}, update)
+        return copy.deepcopy(self.docs[found[0]['_id']])
+
+
+@contextmanager
+def fake_agenda(config=CONFIG, now=NOW):
+    cols = {agenda.APPOINTMENTS: FakeCollection(), agenda.SETTINGS: FakeCollection(),
+            agenda.INTERACTIONS: FakeCollection()}
+    if config:
+        cols[agenda.SETTINGS].docs['t1'] = {'_id': 't1', **config}
+    clock = SimpleNamespace(now=now)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock.now.astimezone(tz)
+
+    with patch.object(agenda, 'col', cols.__getitem__), \
+            patch.object(agenda, '_now', lambda: clock.now), \
+            patch.object(agent_tools, 'datetime', Clock), patch.object(views, 'datetime', Clock), \
+            patch('notifications.fcm_service.notify_tenant', return_value=1) as push:
+        yield SimpleNamespace(cols=cols, clock=clock, push=push,
+                              citas=cols[agenda.APPOINTMENTS].docs)
+
+
+def _book(hora='16:00', fecha='2026-12-23', ctx=CTX, executors=None, **extra):
+    return agent_tools.execute_tool(
+        'agendar_cita', {'fecha': fecha, 'hora': hora, 'tipo': 'reunion', **extra}, ctx, executors)
+
+
+class AgendaToolTests(SimpleTestCase):
+    def test_agenda_y_avisa_al_dueno(self):
+        with fake_agenda() as f:
+            result = _book(motivo='comprar pan')
+            self.assertEqual(result, {'ok': True, 'agendada': 'miércoles 23-12-2026 a las 16:00', 'tipo': 'reunion'})
+            doc, = f.citas.values()
+        self.assertEqual(doc['starts_at'], datetime(2026, 12, 23, 19, 0, tzinfo=timezone.utc))
+        self.assertEqual((doc['contact_name'], doc['reason'], doc['source']), ('Carla', 'comprar pan', 'agente'))
+        f.push.assert_called_once()
+        self.assertEqual(f.push.call_args.args[3]['type'], 'new_appointment')
+
+    def test_hora_ocupada_ofrece_otras_y_otro_cliente_no_la_pisa(self):
+        with fake_agenda() as f:
+            _book()
+            result = _book(ctx={**CTX, 'session_id': 's2'})
+            self.assertEqual(len(f.citas), 1)
+        self.assertIn('error', result)
+        free = result['horas_libres']['miércoles 2026-12-23']
+        self.assertNotIn('16:00', free)
+        self.assertIn('15:00', free)
+
+    def test_pedir_otra_hora_mueve_la_cita_y_rearma_el_recordatorio(self):
+        with fake_agenda() as f:
+            _book()
+            next(iter(f.citas.values()))['reminded_at'] = NOW
+            self.assertTrue(_book('17:00')['ok'])
+            doc, = f.citas.values()
+        self.assertEqual(doc['starts_at'].hour, 20)
+        self.assertIsNone(doc['reminded_at'])
+
+    def test_rechaza_fuera_de_horario_pasado_y_formato(self):
+        with fake_agenda() as f:
+            for args in (('20:00',), ('09:30',), ('09:00', '2026-12-22'), ('10:00', '2026-12-26'),
+                         ('10:00', '2027-06-01'), ('mañana',), (None,)):
+                self.assertIn('error', _book(*args), args)
+            self.assertEqual(f.citas, {})
+
+    def test_fecha_que_no_calza_con_el_dia_no_se_agenda(self):
+        with fake_agenda() as f:
+            self.assertIn('es miércoles, no martes', _book(dia='martes')['error'])
+            self.assertEqual(f.citas, {})
+            self.assertTrue(_book(dia='miércoles', nombre='Cliente')['ok'])
+            self.assertEqual(next(iter(f.citas.values()))['contact_name'], 'Carla')
+
+    def test_apagada_no_agenda_ni_ofrece_herramientas(self):
+        with fake_agenda(config=None) as f:
+            self.assertIn('error', _book())
+            self.assertEqual(agenda.agenda_prompt('t1', 's1'), '')
+            self.assertEqual(f.citas, {})
+
+    def test_modo_prueba_no_escribe(self):
+        with fake_agenda() as f:
+            self.assertTrue(_book(executors=agent_tools.DRY_EXECUTORS)['ok'])
+            self.assertEqual(f.citas, {})
+            f.push.assert_not_called()
+
+    def test_cancelar_libera_la_hora(self):
+        with fake_agenda() as f:
+            self.assertIn('error', agent_tools.execute_tool('cancelar_cita', {}, CTX))
+            _book()
+            self.assertTrue(agent_tools.execute_tool('cancelar_cita', {}, CTX)['ok'])
+            self.assertEqual([d['status'] for d in f.citas.values()], ['cancelada'])
+            self.assertTrue(_book(ctx={**CTX, 'session_id': 's2'})['ok'])
+
+    def test_aviso_caido_no_parece_error(self):
+        with fake_agenda() as f:
+            f.push.side_effect = RuntimeError('fcm')
+            self.assertTrue(_book()['ok'])
+
+    def test_el_agente_recibe_fecha_y_herramientas_de_agenda(self):
+        with fake_agenda(), patch.object(groq_service, '_complete',
+                                         return_value=SimpleNamespace(content='ok', tool_calls=None)) as complete:
+            _book()
+            groq_service.run_bot('t1', [], 'hola', CTX, tenant_config=(True, 'P', ''))
+        kwargs = complete.call_args.kwargs
+        self.assertIn('agendar_cita', [t['function']['name'] for t in kwargs['tools']])
+        system = kwargs['messages'][0]['content']
+        self.assertIn('martes 2026-12-22 10:00', system)
+        self.assertIn('ya tiene reunion el miércoles 23-12-2026 a las 16:00', system)
+
+
+class ReminderTests(SimpleTestCase):
+    def _tenant(self, number='123'):
+        return patch('chats.models.Tenant.objects', **{
+            'filter.return_value.first.return_value':
+                SimpleNamespace(name='Panadería Víctor', whatsapp_phone_number_id=number)})
+
+    def _run(self, f, minutes_before=119):
+        f.clock.now = datetime(2026, 12, 23, 19, 0, tzinfo=timezone.utc) - timedelta(minutes=minutes_before)
+        with patch('chats.whatsapp_cloud.send_text', return_value=True) as text, \
+                patch('chats.whatsapp_cloud.send_template', return_value=True) as template:
+            sent = agenda.send_due_reminders()
+        return sent, text, template
+
+    def test_avisa_una_sola_vez_y_solo_cuando_toca(self):
+        with fake_agenda() as f, self._tenant():
+            _book()
+            f.push.reset_mock()
+            self.assertEqual(self._run(f, 121)[0], 0)
+            self.assertEqual(self._run(f)[0], 1)
+            self.assertEqual(self._run(f)[0], 0)
+            f.push.assert_called_once()
+
+    def test_cliente_dentro_de_24h_recibe_texto_y_queda_en_el_panel(self):
+        with fake_agenda() as f, self._tenant():
+            f.cols[agenda.INTERACTIONS].insert_one(
+                {'_id': 'i1', 'tenant_id': 't1', 'session_id': 's1', 'created_at': NOW + timedelta(hours=5)})
+            _book()
+            _, text, template = self._run(f)
+            action, = f.cols[agenda.INTERACTIONS].docs['i1']['agent_actions']
+        self.assertEqual(text.call_args.args[0], '56912345678')
+        self.assertIn('Panadería Víctor', text.call_args.args[1])
+        self.assertEqual(text.call_args.kwargs, {'phone_number_id': '123'})
+        template.assert_not_called()
+        self.assertEqual(action['kind'], 'recordatorio')
+        self.assertEqual(json.loads(action['arguments'])['enviado_por'], 'app y whatsapp')
+
+    def test_pasadas_24h_solo_con_plantilla(self):
+        for name, called in (('', False), ('recordatorio_cita', True)):
+            with fake_agenda() as f, self._tenant(), override_settings(WHATSAPP_REMINDER_TEMPLATE=name):
+                _book()
+                _, text, template = self._run(f)
+            text.assert_not_called()
+            self.assertEqual(template.called, called)
+
+    def test_sin_numero_propio_no_escribe_desde_el_de_otro(self):
+        with fake_agenda() as f, self._tenant(number=''), \
+                override_settings(WHATSAPP_REMINDER_TEMPLATE='recordatorio_cita'):
+            _book()
+            _, text, template = self._run(f)
+        text.assert_not_called()
+        template.assert_not_called()
+
+    def test_canceladas_y_agendadas_dentro_del_plazo_no_avisan(self):
+        with fake_agenda() as f, self._tenant():
+            _book('11:00', '2026-12-22')  # falta una hora: menos que el plazo de aviso
+            self.assertIsNone(next(iter(f.citas.values()))['remind_at'])
+            _book()
+            agent_tools.execute_tool('cancelar_cita', {}, CTX)
+            self.assertEqual(self._run(f)[0], 0)
+
+
+class AppointmentApiTests(SimpleTestCase):
+    def _call(self, view, method='get', data=None, query='', staff=False, tenant='t1', **kwargs):
+        make = getattr(APIRequestFactory(), method)
+        request = make('/x/' + query) if method == 'get' else make('/x/', data, format='json')
+        force_authenticate(request, user=User(username='u', is_staff=staff),
+                           token=SimpleNamespace(payload={'tenant_id': tenant}))
+        return view.as_view()(request, **kwargs)
+
+    def _create(self, **extra):
+        return self._call(views.AppointmentListView, 'post', {
+            'starts_at': '2026-12-23T16:00:00-03:00', 'kind': 'reunion', 'contact_name': 'Ana', **extra})
+
+    def test_crear_listar_y_chocar(self):
+        with fake_agenda():
+            created = self._create()
+            self.assertEqual(created.status_code, 201)
+            self.assertEqual(created.data['starts_at'], '2026-12-23T16:00:00-03:00')
+            self.assertEqual(self._create(starts_at='2026-12-23T16:30:00-03:00').status_code, 409)
+            query = '?from=2026-12-23&to=2026-12-23'
+            listed = self._call(views.AppointmentListView, query=query)
+            self.assertEqual([c['id'] for c in listed.data['results']], [created.data['id']])
+            other = self._call(views.AppointmentListView, query=query, tenant='t2')
+            self.assertEqual(other.data['results'], [])
+
+    def test_entradas_invalidas(self):
+        with fake_agenda():
+            for extra in ({'kind': 'x'}, {'contact_name': ' '}, {'starts_at': 'x'},
+                          {'starts_at': '2026-12-21T16:00:00-03:00'}):
+                self.assertEqual(self._create(**extra).status_code, 400, extra)
+            for query in ('', '?from=2026-12-02&to=2026-12-01', '?from=2026-01-01&to=2026-12-31'):
+                self.assertEqual(self._call(views.AppointmentListView, query=query).status_code, 400, query)
+
+    def test_cambiar_solo_la_propia_y_sin_choques(self):
+        with fake_agenda():
+            first, second = self._create().data['id'], self._create(starts_at='2026-12-23T17:00:00-03:00').data['id']
+
+            def change(pk, data, tenant='t1'):
+                return self._call(views.AppointmentDetailView, 'patch', data, tenant=tenant, appointment_id=pk).status_code
+            self.assertEqual(change(first, {'status': 'cancelada'}, 't2'), 404)
+            self.assertEqual(change(second, {'starts_at': '2026-12-23T16:00:00-03:00'}), 409)
+            self.assertEqual(change(first, {'status': 'cancelada'}), 200)
+            self.assertEqual(change(second, {'starts_at': '2026-12-23T16:00:00-03:00'}), 200)
+            self.assertEqual(change(first, {'status': 'agendada'}), 409)
+            self.assertEqual(change(first, {}), 400)
+            self.assertEqual(change(first, {'status': 'otro'}), 400)
+
+    def test_horario(self):
+        with fake_agenda(config=None):
+            self.assertFalse(self._call(views.AgendaSettingsView).data['enabled'])
+            good = {**CONFIG, 'days': [6, 1, 1]}
+            saved = self._call(views.AgendaSettingsView, 'put', good)
+            self.assertEqual((saved.status_code, saved.data['days']), (200, [1, 6]))
+            self.assertTrue(self._call(views.AgendaSettingsView).data['enabled'])
+            for bad in ({'days': []}, {'days': [8]}, {'start': '9:00'}, {'end': '09:30'}, {'end': '24:00'},
+                        {'duration': 0}, {'duration': '60'}, {'reminder_minutes': 5}, {'enabled': 'si'}):
+                response = self._call(views.AgendaSettingsView, 'put', {**CONFIG, **bad})
+                self.assertEqual(response.status_code, 400, bad)
+
+    def test_agenda_de_otro_cliente_solo_staff(self):
+        query = '?from=2026-12-23&to=2026-12-23'
+        self.assertEqual(self._call(views.AdminClientAppointmentsView, query=query, slug='t1').status_code, 403)
+        with fake_agenda(), patch.object(views, 'Tenant') as tenant:
+            tenant.objects.filter.return_value.exists.return_value = True
+            self.assertEqual(self._call(
+                views.AdminClientAppointmentsView, query=query, staff=True, slug='t1').status_code, 200)
+            tenant.objects.filter.return_value.exists.return_value = False
+            self.assertEqual(self._call(
+                views.AdminClientAppointmentsView, query=query, staff=True, slug='x').status_code, 404)
+
+
+class FreeSlotTests(SimpleTestCase):
+    def test_respeta_dia_horario_y_hora_actual(self):
+        with fake_agenda():
+            self.assertEqual([f'{s:%H}' for s in agenda.free_slots('t1', date(2026, 12, 22))],
+                             ['11', '12', '13', '14', '15', '16', '17'])
+            self.assertEqual(agenda.free_slots('t1', date(2026, 12, 26)), [])  # sábado

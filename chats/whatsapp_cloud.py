@@ -23,6 +23,19 @@ def download_media(media_id: str) -> tuple[bytes, str]:
 
 def send_text(to: str, body: str, phone_number_id: str | None = None) -> bool:
     """Envía un texto por la WhatsApp Cloud API. `to` es el wa_id del cliente."""
+    return _send(to, {'type': 'text', 'text': {'body': body}}, phone_number_id)
+
+
+def send_template(to: str, name: str, params: list, phone_number_id: str | None = None) -> bool:
+    """Envía una plantilla aprobada por Meta: lo único permitido pasadas 24 h sin mensajes del cliente."""
+    return _send(to, {'type': 'template', 'template': {
+        'name': name,
+        'language': {'code': settings.WHATSAPP_TEMPLATE_LANGUAGE},
+        'components': [{'type': 'body', 'parameters': [{'type': 'text', 'text': p} for p in params]}],
+    }}, phone_number_id)
+
+
+def _send(to: str, message: dict, phone_number_id: str | None) -> bool:
     # shortcut: un solo token (usuario del sistema del portafolio del admin) para todos los números; con Embedded Signup cada cliente necesitará su propio token.
     token = settings.WHATSAPP_ACCESS_TOKEN
     phone_number_id = phone_number_id or settings.WHATSAPP_PHONE_NUMBER_ID
@@ -41,8 +54,7 @@ def send_text(to: str, body: str, phone_number_id: str | None = None) -> bool:
             json={
                 'messaging_product': 'whatsapp',
                 'to': to,
-                'type': 'text',
-                'text': {'body': body},
+                **message,
             },
             timeout=10,
         )

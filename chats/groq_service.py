@@ -215,7 +215,8 @@ HERRAMIENTAS (modo agente)
   de texto breve al final.
 """
 
-MAX_TOOL_ROUNDS = 3
+# La última ronda va sin herramientas. Tres con ellas: registrar, ver horas libres y agendar.
+MAX_TOOL_ROUNDS = 4
 # Después de GROQ_MODEL, en orden. Groq cuenta los límites por modelo: si uno se
 # agota o falla, sigue el próximo con la misma conversación.
 FALLBACK_MODELS = ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b']
@@ -235,6 +236,9 @@ def _complete(**kwargs):
             error = e
             logger.warning("Modelo %s falló, pruebo el siguiente: %s", model, e)
             continue
+        # Sin herramientas disponibles, qwen a veces escribe la llamada como texto: no es para el cliente.
+        if '<tool_call>' in (message.content or '') or '<function=' in (message.content or ''):
+            message.content = ''
         if (message.content or '').strip() or ('tools' in kwargs and message.tool_calls):
             return message
         logger.warning("Modelo %s respondió vacío, pruebo el siguiente", model)
@@ -270,9 +274,12 @@ def _agent_response(messages: list, user_message: str, context: dict,
     """Bucle de tool calling: máx. MAX_TOOL_ROUNDS rondas, la última sin tools.
     `executors` permite sustituir las herramientas (modo prueba sin efectos)."""
     import json
-    from .agent_tools import TOOLS, execute_tool
+    from .agenda import agenda_prompt
+    from .agent_tools import AGENDA_TOOLS, TOOLS, execute_tool
 
-    messages[0] = {'role': 'system', 'content': messages[0]['content'] + AGENT_INSTRUCTIONS}
+    agenda = agenda_prompt(context['tenant_id'], context['session_id'])
+    tools = TOOLS + AGENDA_TOOLS if agenda else TOOLS
+    messages[0] = {'role': 'system', 'content': messages[0]['content'] + AGENT_INSTRUCTIONS + agenda}
     flags = {'is_lead': False, 'wants_call': False,
              'interview_complete': False, 'handoff': False}
     text = ''
@@ -281,7 +288,7 @@ def _agent_response(messages: list, user_message: str, context: dict,
     for ronda in range(MAX_TOOL_ROUNDS):
         kwargs = {}
         if ronda < MAX_TOOL_ROUNDS - 1:
-            kwargs = {'tools': TOOLS, 'tool_choice': 'auto'}
+            kwargs = {'tools': tools, 'tool_choice': 'auto'}
         try:
             msg = _complete(messages=messages, max_tokens=800, temperature=0.8, **kwargs)
         except Exception as e:

@@ -51,6 +51,12 @@ from .agent import (
     AdminClientAgentView,
     AgentActivityView,
 )
+from .appointments import (
+    AdminClientAppointmentsView,
+    AgendaSettingsView,
+    AppointmentDetailView,
+    AppointmentListView,
+)
 from .audio import (
     AudioTranscribeView,
 )

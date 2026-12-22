@@ -95,6 +95,7 @@ Se leen con `python-decouple` (archivo `.env` o variables del entorno). Solo se 
 | `WHATSAPP_ACCESS_TOKEN` | Token (de usuario del sistema) para enviar respuestas por la Cloud API; vacío = no envía. |
 | `WHATSAPP_PHONE_NUMBER_ID` | Phone number ID del número de WhatsApp en Meta. Es el número por defecto: cada cliente se asocia a su número con el campo Phone Number ID en el panel admin. |
 | `WHATSAPP_GRAPH_VERSION` | Versión de la Graph API (por defecto `v23.0`). |
+| `WHATSAPP_REMINDER_TEMPLATE`, `WHATSAPP_TEMPLATE_LANGUAGE` | Plantilla de Meta para recordar citas pasadas 24 h del último mensaje (cuerpo con `{{1}}` nombre, `{{2}}` negocio, `{{3}}` fecha y hora) y su idioma (por defecto `es`). Vacía = solo se recuerda dentro de las 24 h. |
 | `WHATSAPP_TENANT_ID` | Tenant al que se asignan los mensajes de la Cloud API (por defecto `default`); se usa cuando el número que recibe el mensaje no está asignado a ningún cliente. |
 | `FIREBASE_CREDENTIALS_PATH` | Ruta al JSON de credenciales de Firebase. |
 | `DJANGO_SUPERUSER_USERNAME`, `DJANGO_SUPERUSER_EMAIL`, `DJANGO_SUPERUSER_PASSWORD` | Opcionales: `startup.sh` crea el superusuario del admin. |
@@ -119,6 +120,8 @@ Contrato detallado del webhook en [WHATSAPP_API.md](WHATSAPP_API.md).
 | `GET /api/contacts/`, `POST /api/contacts/pause/`, `POST /api/contacts/resume/` | Listar y pausar/reanudar el bot por contacto (`minutes` opcional: la pausa vence sola). |
 | `GET /api/agent/activity/?days=&kind=`, `GET /api/admin/clients/<slug>/agent/` | Panel del agente: llamadas, citas, recordatorios, leads, derivaciones y mensajes. |
 | `GET /api/contacts/messages/?session_id=`, `POST /api/contacts/reset/` | Ver la conversación de un contacto; hacer que el bot empiece de cero sin borrar mensajes. |
+| `GET/POST /api/appointments/`, `PATCH /api/appointments/<id>/`, `GET/PUT /api/appointments/settings/` | Agenda: citas (`?from=&to=`), cambios y horario de atención. Los recordatorios los envía `send_reminders --loop`, que arranca `startup.sh`. |
+| `GET /api/admin/clients/<slug>/appointments/` | La agenda de un cliente (solo staff). |
 | `POST /api/auth/register-device/` | Registra el token FCM del vendedor. |
 | `GET /api/health/` | Estado de la API y de Mongo. |
 

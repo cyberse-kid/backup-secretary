@@ -5,6 +5,7 @@
 # que devuelven los usa groq_service para armar el resultado final.
 import json
 import logging
+from datetime import date, datetime, timedelta
 from functools import partial
 
 from .repository import remember_contact, set_lead_data
@@ -108,6 +109,56 @@ TOOLS = [
 ]
 
 
+# Solo se ofrecen al modelo si el cliente tiene la agenda activada.
+AGENDA_TOOLS = [
+    {
+        'type': 'function',
+        'function': {
+            'name': 'consultar_horas_libres',
+            'description': 'Horas libres para una reunión o llamada. Con fecha, desde ese día; sin fecha, las más próximas.',
+            'parameters': {
+                'type': 'object',
+                'properties': {'fecha': {'type': 'string', 'description': 'AAAA-MM-DD'}},
+                'required': [],
+            },
+        },
+    },
+    {
+        'type': 'function',
+        'function': {
+            'name': 'agendar_cita',
+            'description': (
+                'Agenda una reunión o llamada en un día y hora que el cliente ya eligió. Si ya tenía '
+                'una, la cambia a la hora nueva. Si la hora está ocupada devuelve las libres.'
+            ),
+            'parameters': {
+                'type': 'object',
+                'properties': {
+                    'fecha': {'type': 'string', 'description': 'AAAA-MM-DD'},
+                    'dia': {
+                        'type': 'string', 'description': 'Día de la semana de esa fecha',
+                        'enum': ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'],
+                    },
+                    'hora': {'type': 'string', 'description': 'HH:MM en 24 horas, por ejemplo 16:00'},
+                    'tipo': {'type': 'string', 'enum': ['llamada', 'reunion']},
+                    'motivo': {'type': 'string', 'description': 'De qué quiere hablar, en una frase'},
+                    'nombre': {'type': 'string', 'description': 'Nombre del cliente, si lo dijo'},
+                },
+                'required': ['fecha', 'dia', 'hora', 'tipo'],
+            },
+        },
+    },
+    {
+        'type': 'function',
+        'function': {
+            'name': 'cancelar_cita',
+            'description': 'Anula la próxima cita de este cliente, solo si lo pide.',
+            'parameters': {'type': 'object', 'properties': {}, 'required': []},
+        },
+    },
+]
+
+
 def _fact(value) -> str:
     return ' '.join(str(value or '').split())[:MAX_FACT_CHARS]
 
@@ -183,24 +234,126 @@ def _recordar_dato(ctx, args, dry=False):
     return {'ok': True}
 
 
+def _horas_libres(ctx, day, config, ignore_id=''):
+    from . import agenda
+    today = datetime.now(agenda.TZ).date()
+    if day > today + timedelta(days=agenda.MAX_DAYS_AHEAD):
+        return f'solo se agenda hasta {agenda.MAX_DAYS_AHEAD} días hacia adelante'
+    return (agenda.next_free_days(ctx['tenant_id'], max(day, today), config, ignore_id=ignore_id)
+            or 'no quedan horas libres en esas dos semanas')
+
+
+def _consultar_horas_libres(ctx, args):
+    from . import agenda
+    try:
+        day = date.fromisoformat(args['fecha']) if args.get('fecha') else datetime.now(agenda.TZ).date()
+    except (TypeError, ValueError):
+        return {'error': 'fecha debe ser AAAA-MM-DD'}
+    return {'horas_libres': _horas_libres(ctx, day, agenda.get_settings(ctx['tenant_id']))}
+
+
+def _agendar_cita(ctx, args, dry=False):
+    from . import agenda
+    tipo = args.get('tipo')
+    if tipo not in agenda.KINDS:
+        return {'error': f'tipo debe ser uno de {list(agenda.KINDS)}'}
+    try:
+        local = datetime.fromisoformat(f"{args.get('fecha')}T{args.get('hora')}")
+    except ValueError:
+        return {'error': 'fecha debe ser AAAA-MM-DD y hora HH:MM'}
+    # El modelo a veces calcula mal la fecha; el día que dijo el cliente la delata.
+    real_day = agenda.WEEKDAYS[local.weekday()]
+    if args.get('dia') and args['dia'] != real_day:
+        return {'error': f"{local.date()} es {real_day}, no {args['dia']}: corrige la fecha"}
+    tenant_id = ctx['tenant_id']
+    config = agenda.get_settings(tenant_id)
+    if not config['enabled']:
+        return {'error': 'la agenda está desactivada'}
+    local = local.replace(tzinfo=agenda.TZ)
+    # Un cliente tiene una sola cita vigente: pedir otra hora la mueve. Así una llamada repetida no duplica.
+    current = agenda.next_for_contact(tenant_id, ctx['session_id']) or {}
+    ignore_id = current.get('_id', '')
+
+    def busy():
+        return {'error': 'esa hora no está disponible',
+                'horas_libres': _horas_libres(ctx, local.date(), config, ignore_id)}
+
+    today = datetime.now(agenda.TZ).date()
+    if (local.date() > today + timedelta(days=agenda.MAX_DAYS_AHEAD)
+            or local not in agenda.free_slots(tenant_id, local.date(), config, ignore_id)):
+        return busy()
+    if not dry:
+        name = _fact(args.get('nombre'))
+        if name.lower() in ('', 'cliente'):  # el modelo rellena cuando no lo sabe
+            name = ctx.get('contact_name', '')
+        reason = _fact(args.get('motivo'))
+        try:
+            if current:
+                changes = {'starts_at': local, 'kind': tipo}
+                if reason:
+                    changes['reason'] = reason
+                doc = agenda.update_appointment(tenant_id, ignore_id, changes)
+            else:
+                doc = agenda.create_appointment(
+                    tenant_id, local, tipo, contact_name=name, contact_phone=ctx.get('contact_phone', ''),
+                    reason=reason, source='agente', session_id=ctx['session_id'],
+                    interaction_id=ctx.get('interaction_id', ''))
+        except agenda.AgendaConflict:
+            return busy()
+        _notify_owner(doc, 'Cita cambiada' if current else 'Nueva cita', 'new_appointment')
+    return {'ok': True, 'agendada': agenda.describe(local), 'tipo': tipo}
+
+
+def _cancelar_cita(ctx, args, dry=False):
+    from . import agenda
+    current = agenda.next_for_contact(ctx['tenant_id'], ctx['session_id'])
+    if not current:
+        return {'error': 'este cliente no tiene citas próximas'}
+    if not dry:
+        agenda.update_appointment(ctx['tenant_id'], current['_id'], {'status': 'cancelada'})
+        _notify_owner(current, 'Cita cancelada', 'appointment_cancelled')
+    return {'ok': True, 'cancelada': agenda.describe(current['starts_at'])}
+
+
+def _notify_owner(doc, title, push_type):
+    """Avisa al dueño; si falla, la cita ya quedó guardada y no debe parecer un error."""
+    from . import agenda
+    try:
+        from notifications.fcm_service import notify_tenant
+        kind = 'Llamada' if doc['kind'] == 'llamada' else 'Reunión'
+        who = doc.get('contact_name') or doc.get('contact_phone') or 'un cliente'
+        notify_tenant(doc['tenant_id'], title, f"{kind} con {who}, {agenda.describe(doc['starts_at'])}", {
+            'type': push_type, 'appointment_id': doc['_id'],
+            'starts_at': agenda.serialize(doc)['starts_at'],
+        })
+    except Exception as e:
+        logger.warning("No se pudo avisar de la cita: %s", e)
+
+
 EXECUTORS = {
     'registrar_lead': _registrar_lead,
     'solicitar_llamada': _solicitar_llamada,
     'derivar_a_humano': _derivar_a_humano,
     'consultar_info_negocio': _consultar_info_negocio,
     'recordar_dato': _recordar_dato,
+    'consultar_horas_libres': _consultar_horas_libres,
+    'agendar_cita': _agendar_cita,
+    'cancelar_cita': _cancelar_cita,
 }
 
 
 # Tipo con que cada herramienta aparece en el panel del agente (web y app). Una
 # herramienta nueva solo necesita su línea aquí; los tipos válidos son ACTION_KINDS.
-ACTION_KINDS = ('llamada', 'cita', 'recordatorio', 'lead', 'derivacion', 'consulta', 'memoria')
+ACTION_KINDS = ('llamada', 'cita', 'recordatorio', 'lead', 'derivacion', 'consulta', 'memoria', 'cancelacion')
 TOOL_KINDS = {
     'registrar_lead': 'lead',
     'solicitar_llamada': 'llamada',
     'derivar_a_humano': 'derivacion',
     'consultar_info_negocio': 'consulta',
     'recordar_dato': 'memoria',
+    'consultar_horas_libres': 'consulta',
+    'agendar_cita': 'cita',
+    'cancelar_cita': 'cancelacion',
 }
 
 
@@ -220,6 +373,8 @@ DRY_EXECUTORS = {
     'registrar_lead': partial(_registrar_lead, dry=True),
     'derivar_a_humano': partial(_derivar_a_humano, dry=True),
     'recordar_dato': partial(_recordar_dato, dry=True),
+    'agendar_cita': partial(_agendar_cita, dry=True),
+    'cancelar_cita': partial(_cancelar_cita, dry=True),
 }
 
 

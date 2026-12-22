@@ -39,6 +39,7 @@ def _run(side_effect, context=CTX, enabled=True, message='hola'):
             patch.object(agent_tools, 'set_lead_data') as set_lead, \
             patch.object(agent_tools, 'remember_contact'), \
             patch.object(groq_service, 'get_contact_memory', return_value=None), \
+            patch('chats.agenda.agenda_prompt', return_value=''), \
             patch('chats.services.control.pause_for_command') as pause:
         result = groq_service.get_response('s', message, context)
     return result, client, set_lead, pause
@@ -133,6 +134,13 @@ class AgentLoopTests(SimpleTestCase):
             self.assertEqual(calls[2]['model'], groq_service.FALLBACK_MODELS[0])
             self.assertIs(calls[2]['messages'], calls[1]['messages'])  # mismo hilo
 
+    def test_llamada_escrita_como_texto_no_llega_al_cliente(self):
+        leak = '<tool_call>\n<function=agendar_cita>\n</tool_call>'
+        result, *_ = _run([_completion(leak), _completion('Hola')])
+        self.assertEqual(result['response'], 'Hola')
+        result, *_ = _run([_completion(leak) for _ in range(3)])
+        self.assertEqual(result['response'], groq_service.FALLBACK_TEXT)
+
     def test_agota_todos_los_modelos_en_orden(self):
         with self.settings(GROQ_MODEL='principal'):
             result, client, *_ = _run(
@@ -153,12 +161,12 @@ class AgentLoopTests(SimpleTestCase):
             for key in control._contact_keys(phone, name):
                 self.assertIn(key, paused)
 
-    def test_tope_de_tres_rondas(self):
+    def test_tope_de_rondas(self):
         calls = [_completion(tool_calls=[_tool_call('solicitar_llamada', {}, f'c{i}')])
                  for i in range(5)]
         result, client, *_ = _run(calls)
         create = client.chat.completions.create
-        self.assertEqual(create.call_count, 5)  # 3 rondas; la última, sin texto, prueba los 3 modelos
+        self.assertEqual(create.call_count, 6)  # 4 rondas; la última, sin texto, prueba los 3 modelos
         self.assertNotIn('tools', create.call_args_list[-1].kwargs)
         self.assertTrue(result['wants_call'])
         self.assertEqual(result['response'], groq_service.FALLBACK_TEXT)

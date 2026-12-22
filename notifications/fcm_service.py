@@ -48,10 +48,10 @@ def send_push(device_token: str, title: str, body: str, data: dict = None) -> st
         raise
 
 
-def notify_new_lead(tenant_id: str, interaction_id: str, sender_name: str, message: str,
-                    title: str = "Nuevo lead capturado", push_type: str = 'new_lead'):
+def notify_tenant(tenant_id: str, title: str, body: str, data: dict) -> int:
+    """Notifica a todos los dispositivos del cliente. Devuelve a cuántos llegó."""
     if not _init_firebase():
-        return
+        return 0
 
     from chats.models import DeviceToken
     tokens = (
@@ -60,17 +60,18 @@ def notify_new_lead(tenant_id: str, interaction_id: str, sender_name: str, messa
         .values_list('token', flat=True)
     )
 
+    sent = 0
     for token in tokens:
         try:
-            send_push(
-                device_token=token,
-                title=title,
-                body=f"{sender_name or 'Cliente'}: {message[:80]}",
-                data={
-                    'interaction_id': interaction_id,
-                    'type':           push_type,
-                    'tenant_id':      tenant_id,
-                }
-            )
+            send_push(device_token=token, title=title, body=body,
+                      data={'tenant_id': tenant_id, **data})
+            sent += 1
         except Exception as e:
             logger.warning(f"Fallo token {token[:12]}...: {e}")
+    return sent
+
+
+def notify_new_lead(tenant_id: str, interaction_id: str, sender_name: str, message: str,
+                    title: str = "Nuevo lead capturado", push_type: str = 'new_lead'):
+    notify_tenant(tenant_id, title, f"{sender_name or 'Cliente'}: {message[:80]}",
+                  {'interaction_id': interaction_id, 'type': push_type})

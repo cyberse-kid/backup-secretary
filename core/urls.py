@@ -30,6 +30,10 @@ from chats.views import (
     AdminClientTestChatView,
     AdminClientAgentView,
     AgentActivityView,
+    AdminClientAppointmentsView,
+    AgendaSettingsView,
+    AppointmentDetailView,
+    AppointmentListView,
 )
 
 urlpatterns = [
@@ -52,6 +56,13 @@ urlpatterns = [
     path('api/admin/clients/<slug:slug>/test-chat/',     AdminClientTestChatView.as_view()),
 
     path('api/admin/clients/<slug:slug>/agent/',         AdminClientAgentView.as_view()),
+
+    path('api/admin/clients/<slug:slug>/appointments/',  AdminClientAppointmentsView.as_view()),
+
+    # Agenda (settings va antes que el detalle)
+    path('api/appointments/',                      AppointmentListView.as_view()),
+    path('api/appointments/settings/',             AgendaSettingsView.as_view()),
+    path('api/appointments/<str:appointment_id>/', AppointmentDetailView.as_view()),
 
     # WhatsApp — llamados desde la app Android
     path('api/whatsapp/message/',     WhatsAppMessageView.as_view()),
