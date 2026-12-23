@@ -1,6 +1,6 @@
 # chats/views/admin_clients.py
 # Administración de clientes (solo staff): alta, prompts, contraseñas y chat
-# de prueba sin efectos.
+# de prueba (sin efectos, o real con un contacto de prueba).
 import logging
 
 from rest_framework.parsers import JSONParser
@@ -8,16 +8,23 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.permissions import IsStaffUser
+from .. import agenda
 from ..agent_tools import DRY_EXECUTORS
 from ..groq_service import SYSTEM_PROMPT, run_bot
 from ..models import Tenant, Vendedor
+from ..repository import reset_session, resume_contact
 from ..services.clients import create_client_account, password_error, phone_number_id_error
+from ..services.control import _contact_keys
+from .webhook import process_whatsapp_message
 
 logger = logging.getLogger(__name__)
 
 MAX_HISTORY = 30
 MAX_MESSAGE = 2000
 MAX_HISTORY_CONTENT = 4000
+# Sin dígitos a propósito: así ningún recordatorio sale por WhatsApp a un número real.
+TEST_PHONE = 'chat-de-prueba'
+TEST_NAME = '🧪 Prueba'
 
 
 def _usernames(tenant):
@@ -156,7 +163,20 @@ def _parse_history(raw):
 
 
 class AdminClientTestChatView(_StaffView):
-    """POST: conversa con el bot del cliente sin guardar ni pausar nada."""
+    """
+    POST: conversa con el bot del cliente sin guardar ni pausar nada. Con `real: true` sigue el
+    mismo camino que un WhatsApp entrante (guarda, agenda y avisa) con un contacto de prueba.
+    DELETE: borra todo lo que dejó ese contacto de prueba.
+    """
+
+    def delete(self, request, slug):
+        if not Tenant.objects.filter(slug=slug).exists():
+            return _not_found()
+        session_id = f'{slug}_{TEST_PHONE}'
+        for key in _contact_keys(TEST_PHONE, TEST_NAME):
+            resume_contact(slug, key)
+        return Response({'appointments': agenda.delete_for_contact(slug, session_id),
+                         'messages': reset_session(slug, session_id)})
 
     def post(self, request, slug):
         tenant = Tenant.objects.filter(slug=slug).first()
@@ -169,6 +189,14 @@ class AdminClientTestChatView(_StaffView):
             error = f'message es requerido (máx. {MAX_MESSAGE} caracteres)'
         if error:
             return Response({'detail': error}, status=400)
+
+        if request.data.get('real') is True:
+            try:
+                return Response(process_whatsapp_message(slug, {
+                    'contact_phone': TEST_PHONE, 'contact_name': TEST_NAME, 'message': message}))
+            except Exception:
+                logger.exception('Fallo el chat de prueba real')
+                return Response({'detail': 'El bot no respondió, intenta de nuevo'}, status=502)
 
         context = {'tenant_id': slug, 'contact_phone': '+56900000000',
                    'contact_name': 'Prueba', 'interaction_id': 'test',

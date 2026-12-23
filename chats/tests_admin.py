@@ -177,6 +177,28 @@ class TestChatTests(SimpleTestCase):
         self.assertEqual([t['name'] for t in response.data['tool_calls']], ['registrar_lead', 'derivar_a_humano'])
         self.assertEqual(response.data['reply'], 'Listo')
 
+    def test_modo_real_sigue_el_camino_de_whatsapp_y_se_puede_borrar(self):
+        view = admin_clients.AdminClientTestChatView
+        with patch.object(admin_clients.Tenant, 'objects') as objs, \
+                patch.object(admin_clients, 'run_bot') as dry, \
+                patch.object(admin_clients, 'process_whatsapp_message', return_value={'reply': 'Hola'}) as real, \
+                patch.object(admin_clients, 'resume_contact') as resume, \
+                patch.object(admin_clients, 'reset_session', return_value=2) as reset, \
+                patch.object(admin_clients.agenda, 'delete_for_contact', return_value=1) as citas:
+            objs.filter.return_value.first.return_value = self._tenant()
+            sent = _call(view, STAFF, slug='acme', data={'message': 'hola', 'real': True})
+            deleted = _call(view, STAFF, 'delete', slug='acme')
+        self.assertEqual(sent.data, {'reply': 'Hola'})
+        dry.assert_not_called()
+        slug, data = real.call_args.args
+        self.assertEqual((slug, data['message']), ('acme', 'hola'))
+        self.assertFalse(any(ch.isdigit() for ch in data['contact_phone']))  # no es un teléfono real
+        session = f"acme_{data['contact_phone']}"
+        reset.assert_called_once_with('acme', session)
+        citas.assert_called_once_with('acme', session)
+        resume.assert_any_call('acme', data['contact_phone'])
+        self.assertEqual(deleted.data, {'appointments': 1, 'messages': 2})
+
     def test_validacion_y_groq_caido(self):
         with patch.object(admin_clients.Tenant, 'objects') as objs:
             objs.filter.return_value.first.return_value = self._tenant()

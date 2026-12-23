@@ -388,6 +388,8 @@ def process_whatsapp_message(tenant_id, data):
         'interview_complete': result['interview_complete'],
         'handoff':            handoff,
         'interaction_id':     interaction_id,
+        'mode':               result.get('mode', ''),
+        'tool_calls':         result.get('tool_calls') or [],
     }
 
 

@@ -175,6 +175,10 @@ def update_appointment(tenant_id: str, appointment_id: str, changes: dict):
         raise AgendaConflict from None
 
 
+def delete_for_contact(tenant_id: str, session_id: str) -> int:
+    return col(APPOINTMENTS).delete_many({'tenant_id': tenant_id, 'session_id': session_id}).deleted_count
+
+
 def next_for_contact(tenant_id: str, session_id: str):
     """La próxima cita vigente de un contacto, o None."""
     return col(APPOINTMENTS).find_one({
