@@ -183,11 +183,35 @@ def _registrar_lead(ctx, args, dry=False):
         set_lead_data(ctx['interaction_id'], data)
         remember_contact(ctx['tenant_id'], ctx['session_id'],
                          fact=_fact(args.get('otros_datos')), lead=data)
-    return {'ok': True, 'is_lead': True, 'interview_complete': args.get('completo') is True}
+    result = {'ok': True, 'is_lead': True, 'interview_complete': args.get('completo') is True}
+    if data['preferencia_contacto'] == 'llamada':
+        result.update(wants_call=True, **_cuando_llamar(ctx))
+    return result
+
+
+def _cuando_llamar(ctx) -> dict:
+    """Lo que falta para concretar una llamada. Va en el resultado porque los prompts de cierre lo saltan."""
+    from . import agenda
+    try:
+        config = agenda.get_settings(ctx['tenant_id'])
+        booked = config['enabled'] and agenda.next_for_contact(ctx['tenant_id'], ctx['session_id'])
+        slots = config['enabled'] and not booked and _horas_libres(ctx, datetime.now(agenda.TZ).date(), config)
+    except Exception as e:  # el pedido de llamada ya vale aunque falle la agenda
+        logger.warning('No se pudo leer la agenda: %s', e)
+        return {}
+    if booked:
+        return {}
+    if not config['enabled']:
+        return {'instruccion': 'Si el cliente no ha dicho cuándo puede hablar, todavía no te despidas: pregúntale '
+                               'qué día y hora le acomoda y guárdalo en otros_datos. No confirmes la hora: di que '
+                               'el equipo la confirmará.'}
+    return {'horas_libres': slots,
+            'instruccion': 'La llamada aún no tiene hora. Si el cliente ya la dijo, usa agendar_cita ahora; si no, '
+                           'todavía no te despidas: ofrécele dos o tres horas libres y pregúntale cuál le acomoda.'}
 
 
 def _solicitar_llamada(ctx, args):
-    return {'ok': True, 'is_lead': True, 'wants_call': True}
+    return {'ok': True, 'is_lead': True, 'wants_call': True, **_cuando_llamar(ctx)}
 
 
 def _derivar_a_humano(ctx, args, dry=False):

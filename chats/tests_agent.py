@@ -41,6 +41,7 @@ def _run(side_effect, context=CTX, enabled=True, message='hola'):
             patch.object(agent_tools, 'remember_contact'), \
             patch.object(groq_service, 'get_contact_memory', return_value=None), \
             patch('chats.agenda.agenda_prompt', return_value=''), \
+            patch('chats.agenda.get_settings', return_value={'enabled': False}), \
             patch('chats.services.control.pause_for_command') as pause:
         result = groq_service.get_response('s', message, context)
     return result, client, set_lead, pause

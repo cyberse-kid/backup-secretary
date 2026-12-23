@@ -1,5 +1,6 @@
 # chats/groq_service.py
 import logging
+import re
 import time
 from datetime import datetime, timezone, timedelta
 
@@ -153,7 +154,10 @@ AGENT_INSTRUCTIONS = """
 HERRAMIENTAS (modo agente)
 - registrar_lead: llámala apenas tengas datos del cliente y vuelve a llamarla,
   con todos los datos acumulados, cada vez que tengas más.
-- solicitar_llamada: si el cliente pide una llamada.
+- solicitar_llamada: apenas el cliente pida o prefiera una llamada, aunque
+  falten otros datos. Lo siguiente que le preguntas es qué día y hora le acomoda.
+- Si el cliente no sabe un dato o no quiere darlo, acéptalo y sigue: no se lo
+  vuelvas a preguntar, aunque arriba diga que es obligatorio.
 - derivar_a_humano: si pide hablar con una persona, está molesto o el tema
   escapa de lo que puedes resolver. Después avísale que una persona lo
   contactará.
@@ -245,12 +249,23 @@ def _agent_enabled(tenant_id: str) -> bool:
     return _tenant_config(tenant_id)[0]
 
 
+BOOKING_CLAIM = re.compile(
+    r'\b(agendad[oa]s?|agendamos|agendé|reservad[oa]s?|reservamos|reservé|quedamos (para )?el|qued[óo] (para )?el)\b', re.I)
+UNBOOKED_TEXT = 'Todavía no pude dejar tu hora guardada. ¿Me confirmas qué día y a qué hora te acomoda?'
+
+
+def _claims_booking(text: str) -> bool:
+    """True si el texto afirma que hay una hora tomada (no si pregunta o lo niega)."""
+    return any(BOOKING_CLAIM.search(s) and '?' not in s and not re.search(r'\bno\b', s, re.I)
+               for s in re.split(r'(?<=[.!?])\s+|\n', text))
+
+
 def _agent_response(messages: list, user_message: str, context: dict,
                     executors: dict = None) -> dict:
     """Bucle de tool calling: máx. MAX_TOOL_ROUNDS rondas, la última sin tools.
     `executors` permite sustituir las herramientas (modo prueba sin efectos)."""
     import json
-    from .agenda import agenda_prompt
+    from .agenda import agenda_prompt, next_for_contact
     from .agent_tools import AGENDA_TOOLS, TOOLS, execute_tool
 
     agenda = agenda_prompt(context['tenant_id'], context['session_id'])
@@ -260,6 +275,12 @@ def _agent_response(messages: list, user_message: str, context: dict,
              'interview_complete': False, 'handoff': False}
     text = ''
     trace = []  # traza de herramientas ejecutadas
+
+    def false_booking():
+        # El modelo a veces dice "agendado" sin llamar a la herramienta: el cliente quedaría sin cita.
+        return (bool(agenda) and _claims_booking(text)
+                and not any(t['name'] == 'agendar_cita' and t['result'].get('ok') for t in trace)
+                and not next_for_contact(context['tenant_id'], context['session_id']))
 
     for ronda in range(MAX_TOOL_ROUNDS):
         kwargs = {}
@@ -277,6 +298,14 @@ def _agent_response(messages: list, user_message: str, context: dict,
         text = (msg.content or '').strip()
         tool_calls = getattr(msg, 'tool_calls', None) if kwargs else None
         if not tool_calls:
+            if kwargs and false_booking():
+                messages += [
+                    {'role': 'assistant', 'content': text},
+                    {'role': 'system', 'content': (
+                        'Ese mensaje no se envió: no hay ninguna cita guardada. Si el cliente ya eligió día y hora, '
+                        'llama a agendar_cita ahora; si no, responde sin decir que quedó agendada.')},
+                ]
+                continue
             break
 
         messages.append({
@@ -306,6 +335,8 @@ def _agent_response(messages: list, user_message: str, context: dict,
             })
         text = ''  # el texto previo a las tools se descarta; se espera uno nuevo
 
+    if false_booking():
+        text = UNBOOKED_TEXT
     return {'response': text or FALLBACK_TEXT, **flags, 'tool_calls': trace, 'mode': 'agente'}
 
 

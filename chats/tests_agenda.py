@@ -239,6 +239,57 @@ class ReminderTests(SimpleTestCase):
             self.assertEqual(self._run(f)[0], 0)
 
 
+class CallRequestTests(SimpleTestCase):
+    """Pedir una llamada, o preferirla al registrar el lead, siempre lleva a preguntar cuándo."""
+    LEAD = {'interes': 'página web', 'preferencia_contacto': 'llamada', 'completo': True}
+
+    def _lead(self, **changes):
+        with patch.object(agent_tools, 'set_lead_data'), patch.object(agent_tools, 'remember_contact'):
+            return agent_tools.execute_tool('registrar_lead', {**self.LEAD, **changes}, CTX)
+
+    def test_con_agenda_ofrece_horas_hasta_que_queda_agendada(self):
+        with fake_agenda():
+            for result in (self._lead(), agent_tools.execute_tool('solicitar_llamada', {}, CTX)):
+                self.assertTrue(result['wants_call'])
+                self.assertTrue(result['horas_libres'])
+                self.assertIn('agendar_cita', result['instruccion'])
+            self.assertNotIn('instruccion', self._lead(preferencia_contacto='whatsapp'))
+            _book()
+            self.assertNotIn('instruccion', self._lead())
+
+    def test_sin_agenda_pregunta_cuando_y_no_confirma(self):
+        with fake_agenda(config={**CONFIG, 'enabled': False}):
+            result = self._lead()
+        self.assertNotIn('horas_libres', result)
+        self.assertIn('No confirmes la hora', result['instruccion'])
+
+    def test_si_falla_la_agenda_no_se_pierde_el_pedido(self):
+        with patch.object(agenda, 'get_settings', side_effect=RuntimeError('mongo')):
+            self.assertTrue(agent_tools.execute_tool('solicitar_llamada', {}, CTX)['wants_call'])
+
+
+class FalseBookingTests(SimpleTestCase):
+    """El bot no puede decirle al cliente que quedó agendado si no hay cita guardada."""
+
+    def _reply(self, *texts, booked=None):
+        msgs = [SimpleNamespace(content=t, tool_calls=None) for t in texts]
+        with patch.object(groq_service, '_complete', side_effect=msgs) as complete, \
+                patch.object(agenda, 'agenda_prompt', return_value='AGENDA'), \
+                patch.object(agenda, 'next_for_contact', return_value=booked):
+            result = groq_service._agent_response([{'role': 'system', 'content': 'x'}], 'hola', CTX)
+        return result['response'], complete.call_count
+
+    def test_afirmacion_falsa_se_corrige_antes_de_responder(self):
+        self.assertEqual(self._reply('Agendamos una llamada el lunes.', '¿Qué hora te acomoda?'),
+                         ('¿Qué hora te acomoda?', 2))
+        self.assertEqual(self._reply(*['Quedó agendada.'] * 4), (groq_service.UNBOOKED_TEXT, 4))
+
+    def test_no_toca_respuestas_correctas(self):
+        for text in ('¿La dejo agendada para el lunes?', 'Aún no está agendada.', 'Hola, ¿qué necesitas?'):
+            self.assertEqual(self._reply(text), (text, 1))
+        self.assertEqual(self._reply('Tu cita está agendada.', booked={'_id': '1'}), ('Tu cita está agendada.', 1))
+
+
 class DeviceTests(SimpleTestCase):
     def test_se_registra_por_celular_y_no_por_cuenta(self):
         user = SimpleNamespace(is_authenticated=True, vendedor='v2')
