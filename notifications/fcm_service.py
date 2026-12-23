@@ -66,6 +66,8 @@ def notify_tenant(tenant_id: str, title: str, body: str, data: dict) -> int:
             send_push(device_token=token, title=title, body=body,
                       data={'tenant_id': tenant_id, **data})
             sent += 1
+        except messaging.UnregisteredError:  # app desinstalada o token reemplazado
+            DeviceToken.objects.filter(token=token).update(is_active=False)
         except Exception as e:
             logger.warning(f"Fallo token {token[:12]}...: {e}")
     return sent

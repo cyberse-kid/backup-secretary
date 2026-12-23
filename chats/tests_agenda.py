@@ -9,10 +9,10 @@ from django.contrib.auth.models import User
 from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-import notifications.fcm_service  # noqa: F401  (el patch lo necesita importado)
+from notifications import fcm_service
 from chats import agenda, agent_tools, groq_service
 from chats.management.commands import send_reminders
-from chats.views import appointments as views
+from chats.views import RegisterDeviceView, appointments as views
 
 NOW = datetime(2026, 12, 22, 13, 0, tzinfo=timezone.utc)  # martes 22, 10:00 en Chile
 CONFIG = {'enabled': True, 'days': [1, 2, 3, 4, 5], 'start': '09:00', 'end': '18:00',
@@ -237,6 +237,27 @@ class ReminderTests(SimpleTestCase):
             _book()
             agent_tools.execute_tool('cancelar_cita', {}, CTX)
             self.assertEqual(self._run(f)[0], 0)
+
+
+class DeviceTests(SimpleTestCase):
+    def test_se_registra_por_celular_y_no_por_cuenta(self):
+        user = SimpleNamespace(is_authenticated=True, vendedor='v2')
+        request = APIRequestFactory().post('/x/', {'fcm_token': 'cel1'}, format='json')
+        force_authenticate(request, user=user)
+        with patch('chats.models.DeviceToken.objects') as objects:
+            self.assertEqual(RegisterDeviceView.as_view()(request).status_code, 200)
+        objects.update_or_create.assert_called_once_with(
+            token='cel1', defaults={'vendedor': 'v2', 'is_active': True})
+
+    def test_un_celular_dado_de_baja_no_impide_avisar_a_los_demas(self):
+        gone = fcm_service.messaging.UnregisteredError('x')
+        with patch('chats.models.DeviceToken.objects') as objects, \
+                patch.object(fcm_service, '_init_firebase', return_value=True), \
+                patch.object(fcm_service, 'send_push', side_effect=[gone, 'ok']):
+            objects.filter.return_value.values_list.return_value = ['viejo', 'nuevo']
+            self.assertEqual(fcm_service.notify_tenant('t1', 'a', 'b', {}), 1)
+        objects.filter.assert_called_with(token='viejo')
+        objects.filter.return_value.update.assert_called_once_with(is_active=False)
 
 
 class ReminderLoopTests(SimpleTestCase):

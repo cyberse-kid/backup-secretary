@@ -27,9 +27,11 @@ class RegisterDeviceView(TenantMixin, APIView):
                 status=400
             )
 
+        # Por celular y no por cuenta: una cuenta puede tener varios, y un celular que
+        # cambia de cuenta deja de recibir los avisos de la anterior.
         DeviceToken.objects.update_or_create(
-            vendedor=vendedor,
-            defaults={'token': token, 'is_active': True}
+            token=token,
+            defaults={'vendedor': vendedor, 'is_active': True}
         )
 
         return Response({'status': 'token registrado'})
