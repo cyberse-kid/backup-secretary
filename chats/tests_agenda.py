@@ -394,6 +394,21 @@ class AppointmentApiTests(SimpleTestCase):
             self.assertEqual(self._call(
                 views.AdminClientAppointmentsView, query=query, staff=True, slug='x').status_code, 404)
 
+    def test_horario_de_otro_cliente_solo_staff(self):
+        view = views.AdminClientAgendaSettingsView
+        for method in ('get', 'put'):
+            self.assertEqual(self._call(view, method, CONFIG, slug='otro').status_code, 403)
+        with fake_agenda(config=None), patch.object(views, 'Tenant') as tenant, \
+                patch.object(agenda, 'save_settings', return_value={}) as save:
+            tenant.objects.filter.return_value.exists.return_value = True
+            self.assertEqual(self._call(view, staff=True, slug='otro').status_code, 200)
+            self.assertEqual(self._call(view, 'put', CONFIG, staff=True, slug='otro').status_code, 200)
+            self.assertEqual(save.call_args.args[0], 'otro')  # no el tenant del admin
+            save.reset_mock()
+            tenant.objects.filter.return_value.exists.return_value = False
+            self.assertEqual(self._call(view, 'put', CONFIG, staff=True, slug='x').status_code, 404)
+            save.assert_not_called()
+
 
 class FreeSlotTests(SimpleTestCase):
     def test_respeta_dia_horario_y_hora_actual(self):

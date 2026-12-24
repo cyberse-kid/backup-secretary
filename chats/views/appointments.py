@@ -1,5 +1,6 @@
 from datetime import date, datetime, timedelta
 
+from rest_framework.exceptions import NotFound
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -102,14 +103,24 @@ class AgendaSettingsView(TenantMixin, APIView):
     """GET y PUT /api/appointments/settings/  Horario de atención e interruptor de la agenda."""
     parser_classes = [JSONParser]
 
-    def get(self, request):
+    def get(self, request, **kwargs):
         return Response(agenda.get_settings(self.get_tenant_id()))
 
-    def put(self, request):
+    def put(self, request, **kwargs):
         try:
             return Response(agenda.save_settings(self.get_tenant_id(), request.data))
         except ValueError as e:
             return Response({'detail': str(e)}, status=400)
+
+
+class AdminClientAgendaSettingsView(AgendaSettingsView):
+    """GET y PUT /api/admin/clients/<slug>/appointments/settings/  El horario de un cliente (solo staff)."""
+    permission_classes = [IsStaffUser]
+
+    def get_tenant_id(self):
+        if not Tenant.objects.filter(slug=self.kwargs['slug']).exists():
+            raise NotFound('Cliente no encontrado')
+        return self.kwargs['slug']
 
 
 class AdminClientAppointmentsView(APIView):

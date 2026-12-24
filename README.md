@@ -122,6 +122,7 @@ Contrato detallado del webhook en [WHATSAPP_API.md](WHATSAPP_API.md).
 | `GET /api/contacts/messages/?session_id=`, `POST /api/contacts/reset/` | Ver la conversación de un contacto; hacer que el bot empiece de cero sin borrar mensajes. |
 | `GET/POST /api/appointments/`, `PATCH /api/appointments/<id>/`, `GET/PUT /api/appointments/settings/` | Agenda: citas (`?from=&to=`), cambios y horario de atención (feriados chilenos y fechas bloqueadas incluidos). Los recordatorios los envía `send_reminders --loop`, que arranca `startup.sh`. |
 | `GET /api/admin/clients/<slug>/appointments/` | La agenda de un cliente (solo staff). |
+| `GET/PUT /api/admin/clients/<slug>/appointments/settings/` | El horario de un cliente (solo staff). |
 | `POST /api/auth/register-device/` | Registra el token FCM del vendedor. |
 | `GET /api/health/` | Estado de la API y de Mongo. |
 

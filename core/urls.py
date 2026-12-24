@@ -30,6 +30,7 @@ from chats.views import (
     AdminClientTestChatView,
     AdminClientAgentView,
     AgentActivityView,
+    AdminClientAgendaSettingsView,
     AdminClientAppointmentsView,
     AgendaSettingsView,
     AppointmentDetailView,
@@ -58,6 +59,7 @@ urlpatterns = [
     path('api/admin/clients/<slug:slug>/agent/',         AdminClientAgentView.as_view()),
 
     path('api/admin/clients/<slug:slug>/appointments/',  AdminClientAppointmentsView.as_view()),
+    path('api/admin/clients/<slug:slug>/appointments/settings/', AdminClientAgendaSettingsView.as_view()),
 
     # Agenda (settings va antes que el detalle)
     path('api/appointments/',                      AppointmentListView.as_view()),

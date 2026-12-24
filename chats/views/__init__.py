@@ -52,6 +52,7 @@ from .agent import (
     AgentActivityView,
 )
 from .appointments import (
+    AdminClientAgendaSettingsView,
     AdminClientAppointmentsView,
     AgendaSettingsView,
     AppointmentDetailView,
