@@ -165,6 +165,8 @@ class TestChatTests(SimpleTestCase):
         with patch.object(admin_clients.Tenant, 'objects') as objs, \
                 patch.object(groq_service, '_client', client), \
                 patch.object(agent_tools, 'set_lead_data') as set_lead, \
+                patch.object(agent_tools, 'get_contact_memory', return_value=None), \
+                patch('chats.agenda.agenda_prompt', return_value=''), \
                 patch('chats.services.control.pause_for_command') as pause:
             objs.filter.return_value.first.return_value = self._tenant()
             response = _call(admin_clients.AdminClientTestChatView, STAFF, slug='acme',

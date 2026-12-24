@@ -39,6 +39,8 @@ def _run(side_effect, context=CTX, enabled=True, message='hola'):
             patch.object(groq_service, '_tenant_config', return_value=(enabled, '', '')), \
             patch.object(agent_tools, 'set_lead_data') as set_lead, \
             patch.object(agent_tools, 'remember_contact'), \
+            patch.object(agent_tools, 'get_contact_memory', return_value=None), \
+            patch.object(agent_tools, '_name_appointment'), \
             patch.object(groq_service, 'get_contact_memory', return_value=None), \
             patch('chats.agenda.agenda_prompt', return_value=''), \
             patch('chats.agenda.get_settings', return_value={'enabled': False}), \
@@ -49,7 +51,7 @@ def _run(side_effect, context=CTX, enabled=True, message='hola'):
 
 class AgentLoopTests(SimpleTestCase):
     def test_registrar_lead_completo(self):
-        args = {'interes': 'tienda online', 'rubro': 'ropa', 'presupuesto': '400000',
+        args = {'interes': 'tienda online', 'rubro': 'ropa', 'presupuesto': '400000', 'nombre': 'Carla',
                 'preferencia_contacto': 'whatsapp', 'completo': True}
         result, client, set_lead, _ = _run([
             _completion(tool_calls=[_tool_call('registrar_lead', args)]),
@@ -89,6 +91,7 @@ class AgentLoopTests(SimpleTestCase):
         self.assertTrue(result['is_lead'])  # por keywords
         self.assertFalse(result['handoff'])
 
+    @patch.object(groq_service, 'get_contact_memory', new=lambda *a: None)
     def test_tenant_inexistente_usa_chatbot(self):
         # _agent_enabled real, con la consulta al Tenant mockeada sin resultados
         client = MagicMock()
@@ -234,6 +237,7 @@ class ContactMemoryTests(SimpleTestCase):
 
     def test_registrar_lead_guarda_otros_datos_en_la_ficha(self):
         with patch.object(agent_tools, 'remember_contact') as remember, \
+                patch.object(agent_tools, 'get_contact_memory', return_value=None), \
                 patch.object(agent_tools, 'set_lead_data') as set_lead:
             agent_tools.execute_tool(
                 'registrar_lead', {'interes': 'página web', 'otros_datos': ' Se llama  Carla '}, CTX)

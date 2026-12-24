@@ -249,6 +249,31 @@ def _agent_enabled(tenant_id: str) -> bool:
     return _tenant_config(tenant_id)[0]
 
 
+def _turn_notes(history: list, context: dict) -> str:
+    """Lo que depende del momento de la conversación; va aparte del prompt de cada negocio."""
+    from .agent_tools import known_name
+    notes = ''
+    if not any(m['role'] == 'assistant' for m in history):
+        notes += '- Este es tu primer mensaje: parte presentándote con tu nombre, como dicen tus instrucciones.\n'
+    if not known_name(context['tenant_id'], context['session_id']):
+        notes += ('- El nombre del cliente no está registrado. Si ya lo dijo, guárdalo con registrar_lead; si no, '
+                  'pregúntaselo una vez al comienzo. Si no contesta, sigue con lo demás y vuelve a preguntarlo '
+                  'solo antes de despedirte.\n')
+    return notes and '\n\nAHORA\n' + notes
+
+
+def _confirm_booking(text: str, trace: list) -> str:
+    """Si se agendó y la respuesta no menciona la hora, la agrega: el cliente debe saber cuándo quedó."""
+    booked = [t['result']['agendada'] for t in trace
+              if t['name'] == 'agendar_cita' and t['result'].get('ok')]
+    if not booked:
+        return text
+    hour, clock = int(booked[-1][-5:-3]), booked[-1][-5:]
+    if clock in text or re.search(rf'\blas?\W+0?({hour}|{(hour - 1) % 12 + 1})\b', text, re.I):
+        return text
+    return f'Quedaste agendado para el {booked[-1]}. {text}'.strip()
+
+
 BOOKING_CLAIM = re.compile(
     r'\b(agendad[oa]s?|agendamos|agendé|reservad[oa]s?|reservamos|reservé|quedamos (para )?el|qued[óo] (para )?el)\b', re.I)
 UNBOOKED_TEXT = 'Todavía no pude dejar tu hora guardada. ¿Me confirmas qué día y a qué hora te acomoda?'
@@ -270,7 +295,8 @@ def _agent_response(messages: list, user_message: str, context: dict,
 
     agenda = agenda_prompt(context['tenant_id'], context['session_id'])
     tools = TOOLS + AGENDA_TOOLS if agenda else TOOLS
-    messages[0] = {'role': 'system', 'content': messages[0]['content'] + AGENT_INSTRUCTIONS + agenda}
+    messages[0] = {'role': 'system', 'content': messages[0]['content'] + AGENT_INSTRUCTIONS + agenda
+                   + _turn_notes(messages[1:-1], context)}
     flags = {'is_lead': False, 'wants_call': False,
              'interview_complete': False, 'handoff': False}
     text = ''
@@ -337,6 +363,7 @@ def _agent_response(messages: list, user_message: str, context: dict,
 
     if false_booking():
         text = UNBOOKED_TEXT
+    text = _confirm_booking(text, trace)
     return {'response': text or FALLBACK_TEXT, **flags, 'tool_calls': trace, 'mode': 'agente'}
 
 

@@ -8,7 +8,7 @@ import logging
 from datetime import date, datetime, timedelta
 from functools import partial
 
-from .repository import remember_contact, set_lead_data
+from .repository import get_contact_memory, remember_contact, set_lead_data
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +31,7 @@ TOOLS = [
                         'type': 'string',
                         'description': 'Qué producto o servicio quiere y para qué, en una frase',
                     },
+                    'nombre': {'type': 'string', 'description': 'Nombre del cliente, solo si lo dijo'},
                     'rubro': {'type': 'string', 'description': 'Negocio del cliente, solo si lo mencionó'},
                     'presupuesto': {'type': 'string', 'description': 'En CLP, solo si lo mencionó'},
                     'preferencia_contacto': {'type': 'string', 'enum': CONTACT_PREFERENCES},
@@ -38,8 +39,8 @@ TOOLS = [
                     'otros_datos': {
                         'type': 'string',
                         'description': (
-                            'Todo lo demás útil que dijo en este mensaje, en una frase: nombre, comuna, '
-                            'horario en que puede, preferencias. Ej: "Se llama Carla, contesta en la tarde"'
+                            'Todo lo demás útil que dijo en este mensaje, en una frase: comuna, '
+                            'horario en que puede, preferencias. Ej: "Es de Maipú, contesta en la tarde"'
                         ),
                     },
                     'completo': {
@@ -171,6 +172,31 @@ def _fact(value) -> str:
     return '' if text.lower().strip('.') in ('n/a', 'na', 'ninguno', 'ninguna', 'nada', '-') else text
 
 
+def _name(value) -> str:
+    name = _fact(value)
+    return '' if name.lower() == 'cliente' else name  # el modelo rellena cuando no lo sabe
+
+
+def known_name(tenant_id: str, session_id: str) -> str:
+    """El nombre que el cliente dijo (el de WhatsApp puede ser un apodo); '' si no se sabe."""
+    try:
+        return ((get_contact_memory(tenant_id, session_id) or {}).get('lead') or {}).get('nombre', '')
+    except Exception as e:
+        logger.warning('No se pudo leer el nombre del contacto: %s', e)
+        return ''
+
+
+def _name_appointment(ctx, name):
+    """Pone el nombre recién dicho en la cita que ya estaba tomada."""
+    from . import agenda
+    try:
+        current = agenda.next_for_contact(ctx['tenant_id'], ctx['session_id'])
+        if current and current.get('contact_name') != name:
+            agenda.update_appointment(ctx['tenant_id'], current['_id'], {'contact_name': name})
+    except Exception as e:
+        logger.warning('No se pudo poner el nombre en la cita: %s', e)
+
+
 def _registrar_lead(ctx, args, dry=False):
     data = {k: str(args.get(k) or '').strip()
             for k in ('interes', 'rubro', 'presupuesto', 'preferencia_contacto')}
@@ -179,13 +205,18 @@ def _registrar_lead(ctx, args, dry=False):
     data['preferencia_contacto'] = data['preferencia_contacto'].lower()
     if data['preferencia_contacto'] not in ('', *CONTACT_PREFERENCES):
         return {'error': 'preferencia_contacto debe ser whatsapp o llamada'}
+    data['nombre'] = _name(args.get('nombre')) or known_name(ctx['tenant_id'], ctx['session_id'])
     if not dry:
         set_lead_data(ctx['interaction_id'], data)
         remember_contact(ctx['tenant_id'], ctx['session_id'],
                          fact=_fact(args.get('otros_datos')), lead=data)
+        if data['nombre']:
+            _name_appointment(ctx, data['nombre'])
     result = {'ok': True, 'is_lead': True, 'interview_complete': args.get('completo') is True}
     if data['preferencia_contacto'] == 'llamada':
         result.update(wants_call=True, **_cuando_llamar(ctx))
+    if not data['nombre']:
+        result.update(interview_complete=False, falta='El nombre del cliente. Pregúntaselo antes de despedirte.')
     return result
 
 
@@ -300,28 +331,30 @@ def _agendar_cita(ctx, args, dry=False):
     if (local.date() > today + timedelta(days=agenda.MAX_DAYS_AHEAD)
             or local not in agenda.free_slots(tenant_id, local.date(), config, ignore_id)):
         return busy()
+    said = _name(args.get('nombre'))
+    name = said or known_name(tenant_id, ctx['session_id'])
     if not dry:
-        name = _fact(args.get('nombre'))
-        if name.lower() in ('', 'cliente'):  # el modelo rellena cuando no lo sabe
-            name = ctx.get('contact_name', '')
         reason = _fact(args.get('motivo'))
         try:
             if current:
-                changes = {'starts_at': local, 'kind': tipo}
+                changes = {'starts_at': local, 'kind': tipo, **({'contact_name': name} if name else {})}
                 if reason:
                     changes['reason'] = reason
                 doc = agenda.update_appointment(tenant_id, ignore_id, changes)
             else:
                 doc = agenda.create_appointment(
-                    tenant_id, local, tipo, contact_name=name, contact_phone=ctx.get('contact_phone', ''),
+                    tenant_id, local, tipo, contact_name=name or ctx.get('contact_name', ''), contact_phone=ctx.get('contact_phone', ''),
                     reason=reason, source='agente', session_id=ctx['session_id'],
                     interaction_id=ctx.get('interaction_id', ''))
         except agenda.AgendaConflict:
             return busy()
+        if said:
+            remember_contact(tenant_id, ctx['session_id'], lead={'nombre': said})
         _notify_owner(doc, 'Cita cambiada' if current else 'Nueva cita', 'new_appointment')
     when = agenda.describe(local)
     return {'ok': True, 'agendada': when, 'tipo': tipo,
-            'instruccion': f'En tu respuesta confirma que quedó para el {when}'}
+            'instruccion': f'En tu respuesta confirma que quedó para el {when}'
+                           + ('' if name else ' y pregúntale su nombre')}
 
 
 def _cancelar_cita(ctx, args, dry=False):

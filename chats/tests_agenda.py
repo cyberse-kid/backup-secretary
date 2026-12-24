@@ -75,6 +75,10 @@ def fake_agenda(config=CONFIG, now=NOW):
     if config:
         cols[agenda.SETTINGS].docs['t1'] = {'_id': 't1', **config}
     clock = SimpleNamespace(now=now)
+    fichas = {}
+
+    def remember(tenant_id, session_id, fact='', lead=None):
+        fichas.setdefault(session_id, {'lead': {}})['lead'].update({k: v for k, v in (lead or {}).items() if v})
 
     class Clock(datetime):
         @classmethod
@@ -83,6 +87,9 @@ def fake_agenda(config=CONFIG, now=NOW):
 
     with patch.object(agenda, 'col', cols.__getitem__), \
             patch.object(agenda, '_now', lambda: clock.now), \
+            patch.object(agent_tools, 'remember_contact', remember), \
+            patch.object(agent_tools, 'get_contact_memory', lambda t, s: fichas.get(s)), \
+            patch.object(agent_tools, 'set_lead_data'), \
             patch.object(agent_tools, 'datetime', Clock), patch.object(views, 'datetime', Clock), \
             patch('notifications.fcm_service.notify_tenant', return_value=1) as push:
         yield SimpleNamespace(cols=cols, clock=clock, push=push,
@@ -244,8 +251,7 @@ class CallRequestTests(SimpleTestCase):
     LEAD = {'interes': 'página web', 'preferencia_contacto': 'llamada', 'completo': True}
 
     def _lead(self, **changes):
-        with patch.object(agent_tools, 'set_lead_data'), patch.object(agent_tools, 'remember_contact'):
-            return agent_tools.execute_tool('registrar_lead', {**self.LEAD, **changes}, CTX)
+        return agent_tools.execute_tool('registrar_lead', {**self.LEAD, **changes}, CTX)
 
     def test_con_agenda_ofrece_horas_hasta_que_queda_agendada(self):
         with fake_agenda():
@@ -274,6 +280,7 @@ class FalseBookingTests(SimpleTestCase):
     def _reply(self, *texts, booked=None):
         msgs = [SimpleNamespace(content=t, tool_calls=None) for t in texts]
         with patch.object(groq_service, '_complete', side_effect=msgs) as complete, \
+                patch.object(agent_tools, 'get_contact_memory', return_value=None), \
                 patch.object(agenda, 'agenda_prompt', return_value='AGENDA'), \
                 patch.object(agenda, 'next_for_contact', return_value=booked):
             result = groq_service._agent_response([{'role': 'system', 'content': 'x'}], 'hola', CTX)
@@ -288,6 +295,45 @@ class FalseBookingTests(SimpleTestCase):
         for text in ('¿La dejo agendada para el lunes?', 'Aún no está agendada.', 'Hola, ¿qué necesitas?'):
             self.assertEqual(self._reply(text), (text, 1))
         self.assertEqual(self._reply('Tu cita está agendada.', booked={'_id': '1'}), ('Tu cita está agendada.', 1))
+
+
+class ClientNameTests(SimpleTestCase):
+    def _lead(self, **extra):
+        return agent_tools.execute_tool('registrar_lead', {'interes': 'web', 'completo': True, **extra}, CTX)
+
+    def test_sin_nombre_no_esta_completo_y_se_pide(self):
+        with fake_agenda():
+            missing = self._lead()
+            self.assertFalse(missing['interview_complete'])
+            self.assertIn('nombre', missing['falta'])
+            self.assertIn('pregúntale su nombre', _book()['instruccion'])
+            self.assertTrue(self._lead(nombre='Pedro')['interview_complete'])
+            self.assertTrue(self._lead()['interview_complete'])  # ya quedó en la ficha
+
+    def test_el_nombre_llega_a_la_cita_antes_o_despues_de_agendar(self):
+        with fake_agenda() as f:
+            _book()
+            self._lead(nombre='Pedro')
+            self.assertEqual([c['contact_name'] for c in f.citas.values()], ['Pedro'])
+        with fake_agenda() as f:
+            self._lead(nombre='Pedro')
+            self.assertNotIn('nombre', _book()['instruccion'])
+            self.assertEqual([c['contact_name'] for c in f.citas.values()], ['Pedro'])
+
+    def test_se_presenta_solo_en_el_primer_mensaje(self):
+        with fake_agenda():
+            self.assertIn('primer mensaje: parte', groq_service._turn_notes([], CTX))
+            self._lead(nombre='Pedro')
+            self.assertEqual(groq_service._turn_notes([{'role': 'assistant', 'content': 'Hola'}], CTX), '')
+
+    def test_la_respuesta_siempre_dice_cuando_quedo(self):
+        def reply(text, when='jueves 24-12-2026 a las 16:00'):
+            return groq_service._confirm_booking(
+                text, [{'name': 'agendar_cita', 'result': {'ok': True, 'agendada': when}}])
+        self.assertIn('jueves 24-12-2026 a las 16:00. ¡Perfecto!', reply('¡Perfecto!'))
+        for text in ('Listo, jueves a las 16:00', 'Quedamos a las 4 de la tarde', 'Jueves a las **4** pm'):
+            self.assertEqual(reply(text), text)
+        self.assertEqual(groq_service._confirm_booking('Hola', []), 'Hola')
 
 
 class DeviceTests(SimpleTestCase):
