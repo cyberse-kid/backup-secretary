@@ -255,14 +255,16 @@ def _agent_enabled(tenant_id: str) -> bool:
 def _turn_notes(history: list, context: dict) -> str:
     """Lo que depende del momento de la conversación; va aparte del prompt de cada negocio."""
     from .agent_tools import known_name
-    notes = ''
+    notes = ('- Si el último mensaje del cliente trae preguntas, contéstalas todas primero, con la información del '
+             'negocio; si falta el dato, dilo. Recién después haz tu pregunta: una sola.\n')
     if not any(m['role'] == 'assistant' for m in history):
-        notes += '- Este es tu primer mensaje: parte presentándote con tu nombre, como dicen tus instrucciones.\n'
+        notes += ('- Este es tu primer mensaje: parte presentándote con tu nombre, como dicen tus instrucciones, '
+                  'aunque el cliente ya haya pedido algo.\n')
     if not known_name(context['tenant_id'], context['session_id']):
         notes += ('- El nombre del cliente no está registrado. Si ya lo dijo, guárdalo con registrar_lead; si no, '
                   'pregúntaselo una vez al comienzo. Si no contesta, sigue con lo demás y vuelve a preguntarlo '
                   'solo antes de despedirte.\n')
-    return notes and '\n\nAHORA\n' + notes
+    return '\n\nAHORA\n' + notes
 
 
 def _confirm_booking(text: str, trace: list) -> str:
@@ -275,6 +277,28 @@ def _confirm_booking(text: str, trace: list) -> str:
     if clock in text or re.search(rf'\blas?\W+0?({hour}|{(hour - 1) % 12 + 1})\b', text, re.I):
         return text
     return f'Quedaste agendado para el {booked[-1]}. {text}'.strip()
+
+
+_NUM = r'\d{1,3}(?:[.,]\d{3})+|\d+'
+PRICE = re.compile(rf'\$\s*({_NUM})(\s*(?:mil|k|lucas)\b)?|\b({_NUM})(?:(\s*(?:mil|k|lucas)\b)|\s*(?:clp|pesos)\b)', re.I)
+UNKNOWN_PRICE_TEXT = 'Ese valor prefiero que te lo confirme una persona del equipo, para no darte un número equivocado.'
+
+
+def _prices(text: str) -> set:
+    return {int(re.sub(r'\D', '', a or b)) * (1000 if m or n else 1) for a, m, b, n in PRICE.findall(text)}
+
+
+def _invented_price(text: str, messages: list) -> bool:
+    """True si el texto da un monto que no está en lo que el bot sabe (prompt, info del negocio, cliente).
+    Acepta múltiplos y la suma de dos precios conocidos.
+    shortcut: un total de tres o más productos distintos se rechaza; calcularlo con una herramienta si hace falta."""
+    said = _prices(text)
+    if not said:
+        return False
+    source = ' '.join(m.get('content') or '' for m in messages if m['role'] != 'assistant')
+    known = {p for p in _prices(source) | {int(re.sub(r'\D', '', n)) for n in re.findall(_NUM, source)} if p >= 100}
+    listed = {p for p in _prices(source) if p >= 100}
+    return any(p not in known and not any(p % k == 0 or p - k in listed for k in listed) for p in said)
 
 
 BOOKING_CLAIM = re.compile(
@@ -327,13 +351,15 @@ def _agent_response(messages: list, user_message: str, context: dict,
         text = (msg.content or '').strip()
         tool_calls = getattr(msg, 'tool_calls', None) if kwargs else None
         if not tool_calls:
-            if kwargs and false_booking():
-                messages += [
-                    {'role': 'assistant', 'content': text},
-                    {'role': 'system', 'content': (
-                        'Ese mensaje no se envió: no hay ninguna cita guardada. Si el cliente ya eligió día y hora, '
-                        'llama a agendar_cita ahora; si no, responde sin decir que quedó agendada.')},
-                ]
+            problem = kwargs and (
+                false_booking() and 'no hay ninguna cita guardada. Si el cliente ya eligió día y hora, '
+                                    'llama a agendar_cita ahora; si no, responde sin decir que quedó agendada.'
+                or _invented_price(text, messages) and 'da un precio que no está en la información del negocio. '
+                                                       'Usa solo los precios que aparecen ahí y, si no está, di que '
+                                                       'el equipo lo confirma.')
+            if problem:
+                messages += [{'role': 'assistant', 'content': text},
+                             {'role': 'system', 'content': 'Ese mensaje no se envió: ' + problem}]
                 continue
             break
 
@@ -366,6 +392,8 @@ def _agent_response(messages: list, user_message: str, context: dict,
 
     if false_booking():
         text = UNBOOKED_TEXT
+    elif _invented_price(text, messages):
+        text = UNKNOWN_PRICE_TEXT
     text = _confirm_booking(text, trace)
     return {'response': text or FALLBACK_TEXT, **flags, 'tool_calls': trace, 'mode': 'agente'}
 
@@ -439,6 +467,8 @@ def _chatbot_response(messages: list, user_message: str) -> dict:
     # max_tokens alto: el modelo razona y puede agotar el presupuesto dejando content vacío
     msg = _complete(messages=messages, max_tokens=1000, temperature=0.8, frequency_penalty=0.3)
     response_text = (msg.content or '').strip() or FALLBACK_TEXT
+    if _invented_price(response_text, messages):
+        response_text = UNKNOWN_PRICE_TEXT
 
     lead_detected      = is_lead(user_message) or is_lead(response_text)
     call_requested     = wants_call(user_message)

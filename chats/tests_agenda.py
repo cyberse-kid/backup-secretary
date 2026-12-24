@@ -324,7 +324,9 @@ class ClientNameTests(SimpleTestCase):
         with fake_agenda():
             self.assertIn('primer mensaje: parte', groq_service._turn_notes([], CTX))
             self._lead(nombre='Pedro')
-            self.assertEqual(groq_service._turn_notes([{'role': 'assistant', 'content': 'Hola'}], CTX), '')
+            notes = groq_service._turn_notes([{'role': 'assistant', 'content': 'Hola'}], CTX)
+            self.assertNotIn('primer mensaje', notes)
+            self.assertNotIn('nombre del cliente', notes)
 
     def test_la_respuesta_siempre_dice_cuando_quedo(self):
         def reply(text, when='jueves 24-12-2026 a las 16:00'):
@@ -334,6 +336,31 @@ class ClientNameTests(SimpleTestCase):
         for text in ('Listo, jueves a las 16:00', 'Quedamos a las 4 de la tarde', 'Jueves a las **4** pm'):
             self.assertEqual(reply(text), text)
         self.assertEqual(groq_service._confirm_booking('Hola', []), 'Hola')
+
+
+class InventedPriceTests(SimpleTestCase):
+    INFO = [{'role': 'system', 'content': 'Tienda desde $180.000. App: 250 mil. Pan $2.200 el kilo. Bot 25000 al mes.'},
+            {'role': 'assistant', 'content': 'La integración vale $33.333'},
+            {'role': 'user', 'content': 'tengo 90 lucas'}]
+
+    def test_solo_acepta_montos_conocidos_o_calculados(self):
+        for ok in ('Parte en $180.000', 'desde 180 mil', '$250.000 CLP', 'Las dos: $430.000', '20 kilos son $44.000',
+                   'Con tus $90.000 alcanza', 'son 25.000 pesos', 'El lunes 28 a las 10:00', 'Atendemos 24/7'):
+            self.assertFalse(groq_service._invented_price(ok, self.INFO), ok)
+        for bad in ('Mercado Libre entre $30.001 y $50.001', 'unos 47 mil', '$33.333', 'cuesta 1.234.567 pesos'):
+            self.assertTrue(groq_service._invented_price(bad, self.INFO), bad)
+
+    def test_se_corrige_antes_de_responder(self):
+        msgs = [SimpleNamespace(content=t, tool_calls=None) for t in ['Vale $77.777'] * 4]
+        with patch.object(groq_service, '_complete', side_effect=msgs) as complete, \
+                patch.object(agent_tools, 'get_contact_memory', return_value=None), \
+                patch.object(agenda, 'agenda_prompt', return_value=''):
+            result = groq_service._agent_response(
+                [{'role': 'system', 'content': 'x'}, {'role': 'user', 'content': 'precio?'}], 'precio?', CTX)
+        self.assertEqual((result['response'], complete.call_count), (groq_service.UNKNOWN_PRICE_TEXT, 4))
+        with patch.object(groq_service, '_complete', return_value=msgs[0]):  # respaldo sin herramientas
+            self.assertEqual(groq_service._chatbot_response([{'role': 'user', 'content': 'x'}], 'x')['response'],
+                             groq_service.UNKNOWN_PRICE_TEXT)
 
 
 class DeviceTests(SimpleTestCase):
