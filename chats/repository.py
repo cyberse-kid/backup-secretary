@@ -303,6 +303,14 @@ def find_recent_by_text(session_id: str, text_content: str,
     )
 
 
+def count_recent_messages(session_id: str, minutes: int) -> int:
+    """Mensajes guardados de una conversación en los últimos `minutes` minutos."""
+    return col(COLLECTION).count_documents({
+        'session_id': session_id,
+        'created_at': {'$gte': _now() - timedelta(minutes=minutes)},
+    })
+
+
 def find_last_bot_response(session_id: str,
                            window_seconds: int) -> Optional[dict]:
     """Última respuesta del bot en la sesión (para detectar el auto-eco)."""

@@ -22,7 +22,7 @@ flowchart LR
 ```
 
 - **Multi-tenant**: el JWT emitido en `/api/auth/token/` lleva el claim `tenant_id` (`core/jwt.py`); todas las consultas se filtran por él.
-- **Control del bot** (`chats/services/control.py`): pausas por contacto, comandos `#stop` / `#start` / `#reset`, deduplicación y filtro de eco (el bot no se responde a sí mismo).
+- **Control del bot** (`chats/services/control.py`): pausas por contacto, comandos `#stop` / `#start` / `#reset`, deduplicación, filtro de eco (el bot no se responde a sí mismo) y freno de bucles (30 mensajes en 1 h u 80 en 24 h pausan el chat y avisan al negocio).
 - **Todo es síncrono**: no hay Redis ni Celery.
 
 ## Estructura

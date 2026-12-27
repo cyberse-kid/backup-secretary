@@ -5,6 +5,7 @@ import hashlib
 import logging
 from django.conf import settings
 from ..repository import (
+    count_recent_messages,
     list_session_ids,
     reset_sessions,
     pause_contact,
@@ -238,6 +239,29 @@ def _is_contact_paused(tenant_id: str, contact_phone: str,
         is_contact_paused(tenant_id, key)
         for key in _contact_keys(contact_phone, contact_name)
     )
+
+
+# (mensajes, minutos): al llegar a esa cantidad se pausa el chat esos mismos minutos.
+LOOP_LIMITS = ((30, 60), (80, 24 * 60))
+LOOP_TEXT = 'Hemos conversado harto por aquí, así que le paso tu caso a una persona del equipo para que siga contigo.'
+
+
+def stop_if_loop(tenant_id: str, session_id: str, contact_phone: str, contact_name: str) -> bool:
+    """
+    Corta un posible bucle (por ejemplo, otro bot al otro lado). Se llama con el mensaje ya
+    guardado y antes de usar la IA; True = chat pausado, responder LOOP_TEXT y avisar al negocio.
+    """
+    for limit, minutes in LOOP_LIMITS:
+        count = count_recent_messages(session_id, minutes)
+        # Múltiplo y no >=: si el negocio reactiva el chat, el bot tiene otra tanda antes de cortar.
+        # shortcut: dos mensajes simultáneos pueden saltarse el múltiplo y cortar en el siguiente;
+        # usar un contador atómico si pasa de verdad.
+        if count and count % limit == 0:
+            for key in _contact_keys(contact_phone, contact_name):
+                pause_contact(tenant_id, key, _display_phone(contact_phone), minutes=minutes)
+            logger.warning('Posible bucle: chat pausado %s min (tenant=%s)', minutes, tenant_id)
+            return True
+    return False
 
 
 def _pause_current_contact(tenant_id: str, contact_phone: str,

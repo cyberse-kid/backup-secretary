@@ -27,6 +27,8 @@ from ..repository import (
 from ..groq_service import get_response
 from ..audio_service import transcribe
 from ..services.control import (
+    LOOP_TEXT,
+    stop_if_loop,
     _normalize,
     _is_outgoing,
     _ignored_payload,
@@ -108,6 +110,25 @@ class ChatWebhookView(TenantMixin, APIView):
             'response':       result['response'],
             'is_lead':        result['is_lead'],
         })
+
+
+def _loop_reply(tenant_id, interaction_id, contact_name, message):
+    """Cierra un posible bucle: deja la despedida guardada, avisa al negocio y no usa la IA."""
+    from notifications.fcm_service import notify_new_lead
+    update_bot_response(interaction_id, LOOP_TEXT, handoff=True)
+    notify_new_lead(
+        tenant_id, interaction_id, contact_name, message,
+        title='Bot pausado: demasiados mensajes seguidos',
+        push_type='handoff',
+    )
+    return {
+        'reply':              LOOP_TEXT,
+        'is_lead':            False,
+        'wants_call':         False,
+        'interview_complete': False,
+        'handoff':            True,
+        'interaction_id':     interaction_id,
+    }
 
 
 def process_whatsapp_message(tenant_id, data):
@@ -351,6 +372,9 @@ def process_whatsapp_message(tenant_id, data):
         existing = get_interaction(interaction_id) or {}
         return _duplicate_payload(existing)
 
+    if stop_if_loop(tenant_id, session_id, contact_phone, contact_name):
+        return _loop_reply(tenant_id, interaction_id, contact_name, message)
+
     result = get_response(session_id, message, context={
         'tenant_id':      tenant_id,
         'contact_phone':  contact_phone,
@@ -465,6 +489,12 @@ class WhatsAppAudioView(TenantMixin, APIView):
                     'transcription_confidence': transcription['confidence'],
                 },
             })
+
+            if stop_if_loop(tenant_id, session_id, contact_phone, contact_name):
+                return Response({
+                    'transcription': message,
+                    **_loop_reply(tenant_id, interaction_id, contact_name, message),
+                })
 
             result = get_response(session_id, message, tenant_id=tenant_id)
             update_bot_response(

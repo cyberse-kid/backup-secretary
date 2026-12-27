@@ -8,6 +8,7 @@ from django.test import SimpleTestCase
 
 import notifications.fcm_service  # noqa: F401  (el patch lo necesita importado)
 from chats import agent_tools, groq_service, repository
+from chats.services import control
 from chats.views import webhook
 
 CTX = {
@@ -269,7 +270,7 @@ class ContactMemoryTests(SimpleTestCase):
 
 
 class WebhookHandoffTests(SimpleTestCase):
-    def _process(self, result):
+    def _process(self, result, count=1):
         data = {'contact_phone': '+56912345678', 'contact_name': 'Ana', 'message': 'quiero un humano'}
         with patch.object(webhook, '_is_contact_paused', return_value=False), \
                 patch.object(webhook, '_parse_reset_command', return_value=None), \
@@ -279,6 +280,9 @@ class WebhookHandoffTests(SimpleTestCase):
                 patch.object(webhook, 'find_recent_bot_response', return_value=None), \
                 patch.object(webhook, 'find_recent_by_text', return_value=None), \
                 patch.object(webhook, 'create_interaction'), \
+                patch.object(control, 'count_recent_messages',
+                             side_effect=lambda s, minutes: count if minutes == 60 else 1), \
+                patch.object(control, 'pause_contact') as self.pause, \
                 patch.object(webhook, 'update_bot_response'), \
                 patch.object(webhook, 'get_response', return_value=result) as gr, \
                 patch('notifications.fcm_service.notify_new_lead') as notify:
@@ -295,6 +299,27 @@ class WebhookHandoffTests(SimpleTestCase):
         self.assertEqual(notify.call_args.kwargs['title'],
                          'Cliente pide hablar con una persona')
         self.assertEqual(gr.call_args.kwargs['context']['tenant_id'], 't1')
+        self.pause.assert_not_called()
+
+    def test_bucle_pausa_avisa_y_no_usa_la_ia(self):
+        ok = {'response': 'ok', 'is_lead': False, 'wants_call': False, 'interview_complete': False}
+        payload, gr, notify = self._process(ok, count=30)
+        gr.assert_not_called()
+        notify.assert_called_once()
+        self.assertEqual(payload['reply'], control.LOOP_TEXT)
+        self.assertEqual(self.pause.call_args.args[:2], ('t1', '912345678'))
+        self.assertEqual(self.pause.call_args.kwargs['minutes'], 60)
+        # Bajo el límite, o reactivado por el negocio, sigue respondiendo.
+        for count in (29, 31):
+            self.assertEqual(self._process(ok, count=count)[0]['reply'], 'ok')
+            self.pause.assert_not_called()
+
+    def test_bucle_lento_se_corta_por_el_limite_diario(self):
+        with patch.object(control, 'count_recent_messages',
+                          side_effect=lambda s, minutes: 5 if minutes == 60 else 80), \
+                patch.object(control, 'pause_contact') as pause:
+            self.assertTrue(control.stop_if_loop('t1', 's', '+56912345678', 'Ana'))
+        self.assertEqual(pause.call_args.kwargs['minutes'], 24 * 60)
 
 
 class BusinessInfoYRespuestaVaciaTests(SimpleTestCase):
