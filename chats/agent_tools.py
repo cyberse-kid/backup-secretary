@@ -105,11 +105,14 @@ TOOLS = [
             ),
             'parameters': {
                 'type': 'object',
-                'properties': {'dato': {
-                    'type': 'string',
-                    'description': 'Una frase corta y completa, por ejemplo: "Se llama Carla y tiene una peluquería"',
-                }},
-                'required': ['dato'],
+                'properties': {
+                    'dato': {
+                        'type': 'string',
+                        'description': 'Una frase corta y completa, por ejemplo: "Tiene una peluquería en Maipú"',
+                    },
+                    'nombre': {'type': 'string', 'description': 'Nombre del cliente, apenas lo diga'},
+                },
+                'required': [],
             },
         },
     },
@@ -275,11 +278,14 @@ def _consultar_info_negocio(ctx, args):
 
 
 def _recordar_dato(ctx, args, dry=False):
-    dato = _fact(args.get('dato'))
-    if not dato:
-        return {'error': 'dato es requerido'}
+    # El nombre va aparte: registrar_lead exige un interés y el cliente suele decir su nombre antes.
+    dato, nombre = _fact(args.get('dato')), _name(args.get('nombre'))
+    if not (dato or nombre):
+        return {'error': 'dato o nombre es requerido'}
     if not dry:
-        remember_contact(ctx['tenant_id'], ctx['session_id'], fact=dato)
+        remember_contact(ctx['tenant_id'], ctx['session_id'], fact=dato, lead={'nombre': nombre})
+        if nombre:
+            _name_appointment(ctx, nombre)
     return {'ok': True}
 
 

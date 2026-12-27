@@ -236,6 +236,14 @@ class ContactMemoryTests(SimpleTestCase):
         self.assertEqual(len(remember.call_args.kwargs['fact']), agent_tools.MAX_FACT_CHARS)
         self.assertEqual(agent_tools._fact('N/A'), '')
 
+    def test_nombre_sin_interes_se_guarda_y_no_es_lead(self):
+        with patch.object(agent_tools, 'remember_contact') as remember, \
+                patch.object(agent_tools, '_name_appointment') as cita:
+            result = agent_tools.execute_tool('recordar_dato', {'nombre': 'Nicolás'}, CTX)
+        self.assertEqual(result, {'ok': True})
+        self.assertEqual(remember.call_args.kwargs, {'fact': '', 'lead': {'nombre': 'Nicolás'}})
+        cita.assert_called_once()
+
     def test_registrar_lead_guarda_otros_datos_en_la_ficha(self):
         with patch.object(agent_tools, 'remember_contact') as remember, \
                 patch.object(agent_tools, 'get_contact_memory', return_value=None), \

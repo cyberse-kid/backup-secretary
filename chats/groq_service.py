@@ -261,7 +261,9 @@ def _turn_notes(history: list, context: dict) -> str:
         notes += ('- Este es tu primer mensaje: parte presentándote con tu nombre, como dicen tus instrucciones, '
                   'aunque el cliente ya haya pedido algo.\n')
     if not known_name(context['tenant_id'], context['session_id']):
-        notes += ('- El nombre del cliente no está registrado. Si ya lo dijo, guárdalo con registrar_lead; si no, '
+        notes += ('- El nombre del cliente no está registrado. Antes de preguntarlo, revisa sus mensajes: si ya lo '
+                  'dijo, aunque sea suelto o igual al de alguien del negocio, guárdalo en nombre con recordar_dato (o '
+                  'registrar_lead si sabes qué le interesa) y no lo preguntes de nuevo. Si no lo ha dicho, '
                   'pregúntaselo una vez al comienzo. Si no contesta, sigue con lo demás y vuelve a preguntarlo '
                   'solo antes de despedirte.\n')
     return '\n\nAHORA\n' + notes
